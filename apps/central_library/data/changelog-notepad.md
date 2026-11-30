@@ -34,6 +34,33 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## tpms-client-contact-details | 2026-11-27 | Keep client contact details from TherapyPMS
+Version: v2.44.0
+Status: Draft
+
+**Improvements**
+- Client sync now keeps middle name, gender, email, email type, and phone number.
+- These details appear on the client profile and can be edited in the client directory. New local client records can include them too.
+
+## manual-client-creation-fields | 2026-11-27 | Add clients without an external ID
+Version: v2.44.0
+Status: Draft
+
+**Improvements**
+- The Add Client form no longer asks for an external ID. It includes preferred name, date of birth, intake date, status, and optional internal notes so an organization can create a client directly in Progressly.
+
+## manual-appointment-scheduling | 2026-11-27 | Schedule appointments in Progressly
+Version: v2.44.0
+Status: Draft
+
+**New Features**
+- Admins and supervisors with appointment creation access can schedule a Progressly appointment by choosing a client, staff member, start and end time, and optional service details and notes from the Appointments page.
+- The appointment creation permission is managed in Admin → Privileges. This supports organizations that schedule directly in Progressly alongside those that import appointments through their practice management integration.
+
+<!-- developer-fix -->
+- The API validates that the selected active staff member and client belong to the same organization facility before creating a manual appointment.
+<!-- /developer-fix -->
+
 ## superadmin-separate-feature-management | 2026-11-17 | Separate feature management
 Version: v2.43.0
 Status: Draft

@@ -58,6 +58,7 @@ from .models import Client, ClientFavorite, ClientDirectoryView, ClientStaffAssi
 from .schemas import (
     SignTreatmentPlanRequest,
     ClientFilterOptionSchema,
+    ClientListSchema,
     ClientSchema,
     ClientCreateRequest,
     ClientUpdateRequest,
@@ -259,8 +260,9 @@ def _get_accessible_clients(request):
     """
     qs = Client.objects.all()
 
-    if request.user.external_admin_id is not None:
-        qs = qs.filter(external_admin_id=request.user.external_admin_id)
+    # NULL is a scope too: users not bound to a TPMS facility must see only
+    # native clients, never every facility's imported clients in the org.
+    qs = qs.filter(external_admin_id=request.user.external_admin_id)
 
     if request.user.role in ('admin', 'supervisor'):
         return qs
@@ -295,6 +297,7 @@ def _list_native_clients(request, include_inactive: bool, search: str | None) ->
     if search:
         qs = qs.filter(
             Q(first_name__icontains=search)
+            | Q(middle_name__icontains=search)
             | Q(last_name__icontains=search)
             | Q(preferred_name__icontains=search)
         )
@@ -359,11 +362,17 @@ def _upsert_clients_from_patients(
 
     ext_ids = [row['external_id'] for row in mapped]
     existing = {
-        c.external_id: c
-        for c in Client.objects.filter(external_id__in=ext_ids)
+        (c.external_admin_id, c.external_id): c
+        for c in Client.objects.filter(
+            external_id__in=ext_ids,
+            external_admin_id=fallback_admin_id,
+        )
     }
 
-    update_attrs = ('first_name', 'last_name', 'preferred_name', 'date_of_birth', 'status', 'external_admin_id')
+    update_attrs = (
+        'first_name', 'middle_name', 'last_name', 'preferred_name', 'gender',
+        'email', 'email_type', 'phone_number', 'date_of_birth', 'status', 'external_admin_id',
+    )
     to_create: list[Client] = []
     to_update: list[Client] = []
 
@@ -374,13 +383,14 @@ def _upsert_clients_from_patients(
     for fields in mapped:
         fields = {k: v for k, v in fields.items() if k != 'is_active'}
         ext_id = fields['external_id']
-        dcm_client = existing.get(ext_id)
+        client_key = (fields['external_admin_id'], ext_id)
+        dcm_client = existing.get(client_key)
         if dcm_client is None:
             client = Client(**fields)
             if org_id is not None:
                 client.organization_id = org_id
             to_create.append(client)
-            existing[ext_id] = client
+            existing[client_key] = client
         else:
             changed = False
             for attr in update_attrs:
@@ -401,10 +411,17 @@ def _upsert_clients_from_patients(
 
     # Prefer DB rows (with PKs) for the response when available.
     persisted = {
-        c.external_id: c
-        for c in Client.objects.filter(external_id__in=ext_ids)
+        (c.external_admin_id, c.external_id): c
+        for c in Client.objects.filter(
+            external_id__in=ext_ids,
+            external_admin_id=fallback_admin_id,
+        )
     }
-    result = [persisted[ext_id] for ext_id in ext_ids if ext_id in persisted]
+    result = [
+        persisted[(fallback_admin_id, ext_id)]
+        for ext_id in ext_ids
+        if (fallback_admin_id, ext_id) in persisted
+    ]
     result.sort(key=lambda c: (c.last_name.lower(), c.first_name.lower()))
     return result
 
@@ -519,6 +536,7 @@ def list_client_filter_options(request, search: str | None = None):
     if search:
         qs = qs.filter(
             Q(first_name__icontains=search)
+            | Q(middle_name__icontains=search)
             | Q(last_name__icontains=search)
             | Q(preferred_name__icontains=search)
         )
@@ -554,7 +572,7 @@ def toggle_client_favorite(request, client_id: int):
     }
 
 
-@router.get('', response=list[ClientSchema])
+@router.get('', response=list[ClientListSchema])
 def list_clients(
     request,
     include_inactive: bool = False,
@@ -603,6 +621,7 @@ def create_client(request, data: ClientCreateRequest):
     require_permission(request, 'clients_create')
     client = Client.objects.create(
         created_by=request.user,
+        external_admin_id=request.user.external_admin_id,
         **data.dict(),
     )
     return 201, client
