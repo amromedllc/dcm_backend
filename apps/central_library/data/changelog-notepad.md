@@ -34,6 +34,35 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## customizable-keyboard-shortcuts | 2026-11-30 | Customizable keyboard shortcuts
+Version: v2.48.0
+Status: Draft
+
+**New Features**
+- Added a "Keyboard shortcuts" panel in Account → Appearance listing every
+  shortcut (Quick Jump, theme toggle, and one-key jumps to Dashboard, Clients,
+  Activities, Group Sessions, Supervision, Progress, Program Library, and
+  Settings).
+- Click any shortcut to record a new key combination, or reset it back to the
+  default. Shortcuts only ever jump to pages you already have permission to
+  view, and never trigger while typing in a text field.
+- Shortcuts now display and match the right key for your platform
+  automatically (⌘ on Mac, Ctrl elsewhere).
+
+## navigation-ui-refresh | 2026-11-30 | Updated navigation look: floating sidebar, Quick Jump, top bar
+Version: v2.47.0
+Status: Draft
+
+**New Features**
+- The sidebar now floats with rounded corners and a visible margin in both its
+  expanded and collapsed states.
+- A "Search..." / Quick Jump button opens a command palette (also opened with
+  ⌘K) that jumps straight to any page you have access to.
+- A persistent top bar (search, notifications, Settings, and your avatar) now
+  appears consistently across every page.
+- The Account page's section list moved from tabs into a left-hand navigation
+  card, matching the Settings page's layout.
+
 ## program-mastery-rule-simulator | 2026-11-30 | Program & Mastery Rule Simulator
 Version: v2.46.0
 Status: Draft
