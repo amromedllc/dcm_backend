@@ -57,6 +57,7 @@ TENANT_APPS = [
     'apps.exports',
     'apps.integrations',
     'apps.notifications',
+    'apps.training',
     'apps.audit',
 ]
 
@@ -193,6 +194,10 @@ CELERY_TIMEZONE = 'UTC'
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 30 * 60  # 30 minutes max per task
 CELERY_BEAT_SCHEDULE = {
+    'staff-training-reminders': {
+        'task': 'apps.training.tasks.send_training_reminders',
+        'schedule': crontab(hour=8, minute=0),
+    },
     'upcoming-appointment-reminders': {
         'task': 'apps.notifications.tasks.send_upcoming_appointment_reminders',
         'schedule': crontab(minute='*/5'),

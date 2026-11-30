@@ -19,6 +19,7 @@ from apps.caregiver_portal.api import router as caregiver_portal_router
 from apps.analytics.api import router as analytics_router
 from apps.exports.api import router as exports_router
 from apps.notifications.api import router as notifications_router
+from apps.training.api import router as training_router
 from apps.integrations.api import router as integrations_router
 from apps.audit.api import router as audit_router
 from apps.tenants.api import router as tenants_router
@@ -73,6 +74,7 @@ def _integrity_error(request, exc: IntegrityError):
     return api.create_response(request, {'detail': 'This conflicts with existing data'}, status=409)
 
 
+api.add_router('/training', training_router, tags=['Staff Training'])
 api.add_router('/supervision', supervision_router, tags=['Supervision'])
 api.add_router('/auth', accounts_router, tags=['Authentication'])
 api.add_router('/clients', clients_router, tags=['Clients'])

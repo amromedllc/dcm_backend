@@ -34,6 +34,17 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## staff-training-competency-tracker | 2026-11-30 | Staff training and competency tracking
+Version: v2.49.0
+Status: Draft
+
+**New Features**
+- **Staff Training** lets administrators and supervisors create courses with lessons, optional video/resource links, quizzes, and practical competency criteria, then assign them to staff with due dates.
+- Staff complete lessons and server-scored quizzes in **My training**. Supervisors record observed competency assessments; quiz attempts and observations stay in history.
+- **Team progress** shows overdue training, completion records, and upcoming renewals, with search, status filters, and CSV export.
+- Published course content stays fixed. Copy a course to create a new version, archive it to stop new assignments, or cancel an incorrect assignment with a reason while retaining its history.
+- Optional completion validity dates support renewal tracking. Daily in-app due-date and renewal reminders honor notification preferences when the scheduled worker is running.
+
 ## customizable-keyboard-shortcuts | 2026-11-30 | Customizable keyboard shortcuts
 Version: v2.48.0
 Status: Draft

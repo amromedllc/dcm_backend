@@ -6,6 +6,8 @@ from django.core.validators import MinValueValidator, MaxValueValidator
 
 class Notification(TenantAwareModel):
     class EventType(models.TextChoices):
+        TRAINING_REMINDER = 'training_reminder', 'Training due dates and renewals'
+        TRAINING_ASSIGNED = 'training_assigned', 'Staff training assigned'
         SESSION_SUBMITTED   = 'session_submitted',   'Session submitted for review'
         SESSION_APPROVED    = 'session_approved',     'Session approved'
         SESSION_REJECTED    = 'session_rejected',     'Session rejected'
