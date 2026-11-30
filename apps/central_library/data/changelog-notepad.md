@@ -34,6 +34,13 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## quick-jump-navigation | 2026-11-30 | Quick Jump navigation
+Version: v2.45.0
+Status: Draft
+
+**New Features**
+- Press Cmd+K (Ctrl+K on Windows) anywhere in the app to open Quick Jump, a search box that lists every page you have access to. Type to filter, use arrow keys and Enter, or click to go straight there.
+
 ## tpms-client-contact-details | 2026-11-27 | Keep client contact details from TherapyPMS
 Version: v2.44.0
 Status: Draft
