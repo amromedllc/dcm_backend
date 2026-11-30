@@ -75,7 +75,9 @@ from .schemas import (
     KnowledgeBaseMediaSchema,
     KnowledgeBaseModuleSchema, KnowledgeBaseModuleRequest, KnowledgeBaseModuleUpdateRequest,
     KnowledgeBaseTopicSchema, KnowledgeBaseTopicRequest, KnowledgeBaseTopicUpdateRequest,
+    ProgramSimulateRequest, ProgramSimulateResponse,
 )
+from .services import simulate_program
 
 router = Router(auth=partner_auth)
 
@@ -967,6 +969,61 @@ def _optimized_program_image_url(request, image_field) -> str | None:
 # ---------------------------------------------------------------------------
 # Programs
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Rule simulator — read-only dry run of mastery/probe/prompt-fading rules
+# against synthetic trial/session data. Never reads or writes Target,
+# TargetSubItem, or audit rows, and never accepts/logs patient data (callers
+# send only synthetic trial scores/metrics, not client-identifying content).
+# Registered before '/programs/{program_id}' so the literal path wins the
+# route match (ninja groups same-path operations into one view, so a later
+# '/programs/{program_id}' would otherwise swallow this with a 405).
+# ---------------------------------------------------------------------------
+
+@router.post('/programs/simulate', response=ProgramSimulateResponse)
+def simulate_program_rules(request, data: ProgramSimulateRequest):
+    _require_any_permission(request, (
+        'settings_workflows_view', 'org_programs_view', 'client_programs',
+    ))
+
+    payload = data.dict()
+
+    if data.workflow_template_id is not None:
+        try:
+            template = _settings_qs(WorkflowTemplate, request).get(id=data.workflow_template_id)
+        except WorkflowTemplate.DoesNotExist:
+            raise HttpError(404, 'Workflow template not found')
+        payload['workflow_phases'] = template.phases
+    elif not data.workflow_phases:
+        raise HttpError(400, 'Either workflow_template_id or workflow_phases is required')
+
+    if data.prompting_template_id is not None:
+        try:
+            template = _settings_qs(PromptingTemplate, request).get(id=data.prompting_template_id)
+        except PromptingTemplate.DoesNotExist:
+            raise HttpError(404, 'Prompting template not found')
+        payload['prompting_levels'] = template.levels
+        payload['fading_hint_mode'] = template.fading_hint_mode
+        payload['fading_hint_settings'] = template.fading_hint_settings
+    elif data.prompting_levels:
+        payload['fading_hint_mode'] = payload.get('fading_hint_mode') or 'none'
+        payload.setdefault('fading_hint_settings', {})
+    else:
+        payload['prompting_levels'] = []
+        payload['fading_hint_mode'] = 'none'
+        payload.setdefault('fading_hint_settings', {})
+
+    if not payload.get('initial_status'):
+        phases = payload.get('workflow_phases') or []
+        payload['initial_status'] = phases[0].get('phase') if phases else None
+        if not payload['initial_status']:
+            raise HttpError(400, 'initial_status is required when workflow_phases has no phases')
+
+    payload['sessions'] = [s.dict() if hasattr(s, 'dict') else s for s in data.sessions]
+
+    result = simulate_program(payload)
+    return result
+
 
 @router.get('/programs', response=list[ProgramListSchema])
 def list_programs(request, client_id: int, category: str | None = None, status: str | None = None, include_archived: bool = False):

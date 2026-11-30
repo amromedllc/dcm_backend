@@ -34,6 +34,22 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## program-mastery-rule-simulator | 2026-11-30 | Program & Mastery Rule Simulator
+Version: v2.46.0
+Status: Draft
+
+**New Features**
+- **Simulate rules** on a workflow or prompting template (Settings) or while
+  configuring a target: build a synthetic session sequence — or pick a preset
+  like "Steady mastery" or "Too few trials per session" — and preview how the
+  mastery, probe, and prompt-fading rules would respond before assigning the
+  program to a real client.
+- Shows an accuracy chart across the simulated sessions with markers for phase
+  transitions and prompt-level changes, plus a session-by-session explanation
+  of why each one advanced, faded, held, or was skipped.
+- Simulations are read-only: no client data, targets, or audit history are
+  touched.
+
 ## quick-jump-navigation | 2026-11-30 | Quick Jump navigation
 Version: v2.45.0
 Status: Draft
