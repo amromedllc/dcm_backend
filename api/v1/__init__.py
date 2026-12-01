@@ -11,6 +11,7 @@ from apps.accounts.auth import jwt_auth, partner_auth
 from apps.clients.api import router as clients_router
 from apps.clients.documents_api import router as client_documents_router
 from apps.programs.api import router as programs_router
+from apps.programs.instruction_api import router as instruction_updates_router
 from apps.sessions.api import router as sessions_router
 from apps.sessions.supervision_api import router as supervision_router
 from apps.notes.api import router as notes_router
@@ -74,6 +75,7 @@ def _integrity_error(request, exc: IntegrityError):
     return api.create_response(request, {'detail': 'This conflicts with existing data'}, status=409)
 
 
+api.add_router('/program-updates', instruction_updates_router, tags=['Program Updates'])
 api.add_router('/training', training_router, tags=['Staff Training'])
 api.add_router('/supervision', supervision_router, tags=['Supervision'])
 api.add_router('/auth', accounts_router, tags=['Authentication'])

@@ -888,3 +888,35 @@ class LessonProgram(OrganizationScopedMixin):
 
     def __str__(self) -> str:
         return f'{self.lesson_id} → {self.program_id}'
+
+
+class ProgramInstructionRevision(TenantAwareModel):
+    """Immutable instruction package; versions are local to a client program."""
+    program = models.ForeignKey(Program, on_delete=models.PROTECT, related_name='instruction_revisions')
+    number = models.PositiveIntegerField()
+    content = models.JSONField(default=dict)
+    author_name = models.CharField(max_length=254, blank=True)
+    _org_scoped_fk_fields = ('program',)
+
+    class Meta:
+        ordering = ['-number']
+        constraints = [models.UniqueConstraint(fields=['organization', 'program', 'number'], name='program_instruction_version_unique')]
+
+
+class ProgramInstructionAcknowledgment(TenantAwareModel):
+    revision = models.ForeignKey(ProgramInstructionRevision, on_delete=models.PROTECT, related_name='acknowledgments')
+    reviewer = models.ForeignKey('accounts.User', on_delete=models.PROTECT, related_name='+', db_constraint=False)
+    _org_scoped_fk_fields = ('revision', 'reviewer')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization', 'revision', 'reviewer'], name='program_instruction_review_unique')]
+
+
+class ProgramInstructionQuestion(TenantAwareModel):
+    revision = models.ForeignKey(ProgramInstructionRevision, on_delete=models.PROTECT, related_name='questions')
+    asker = models.ForeignKey('accounts.User', on_delete=models.PROTECT, related_name='+', db_constraint=False)
+    question = models.TextField()
+    answer = models.TextField(blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    answered_by = models.ForeignKey('accounts.User', on_delete=models.PROTECT, null=True, blank=True, related_name='+', db_constraint=False)
+    _org_scoped_fk_fields = ('revision', 'asker', 'answered_by')

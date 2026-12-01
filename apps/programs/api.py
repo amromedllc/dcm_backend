@@ -1,6 +1,7 @@
 import os
 from copy import copy
 from functools import wraps
+from inspect import signature
 from types import SimpleNamespace
 
 from django.core.exceptions import ObjectDoesNotExist
@@ -111,8 +112,46 @@ def _atomic_program_edit(view):
     def wrapped(request, *args, **kwargs):
         _require_program_write(request, 'edit')
         with transaction.atomic():
-            return view(request, *args, **kwargs)
+            from .instruction_versions import ensure_instruction_revision
+            arguments = signature(view).bind(request, *args, **kwargs).arguments
+            program_id = arguments.get('program_id')
+            if program_id is None and 'target_id' in arguments:
+                program_id = _get_target_or_404(request, arguments['target_id']).program_id
+            if program_id is None and 'material_id' in arguments:
+                material = ProgramMaterial.objects.filter(pk=arguments['material_id']).first()
+                if material is None:
+                    raise HttpError(404, 'Learning material not found')
+                program_id = material.program_id
+            program = _get_program_or_404(request, program_id)
+            _check_program_write(request, program, 'edit')
+            ensure_instruction_revision(program.pk)
+            result = view(request, *args, **kwargs)
+            ensure_instruction_revision(program.pk, request.user)
+            return result
     return wrapped
+
+
+def _atomic_prompting_instruction_edit(action):
+    """Capture affected client packages before and after a shared prompt edit."""
+    def decorate(view):
+        @wraps(view)
+        def wrapped(request, template_id, *args, **kwargs):
+            _require_settings_permission(request, f'settings_prompting_templates_{action}')
+            if not _settings_qs(PromptingTemplate, request).filter(pk=template_id).exists():
+                raise HttpError(404, 'Template not found')
+            from .instruction_versions import ensure_instruction_revision
+            with transaction.atomic():
+                program_ids = list(Program.objects.filter(
+                    models.Q(prompting_template_id=template_id) | models.Q(targets__prompting_template_id=template_id),
+                    is_template=False).order_by('id').values_list('id', flat=True).distinct())
+                for program_id in program_ids:
+                    ensure_instruction_revision(program_id)
+                result = view(request, template_id, *args, **kwargs)
+                for program_id in program_ids:
+                    ensure_instruction_revision(program_id, request.user)
+                return result
+        return wrapped
+    return decorate
 
 
 def _check_program_write(request, program: Program, action: str) -> None:
@@ -1170,6 +1209,7 @@ def list_program_materials(request, program_id: int):
 
 
 @router.post('/programs/{program_id}/materials', response={201: ProgramMaterialSchema})
+@_atomic_program_edit
 def upload_program_material(
     request,
     program_id: int,
@@ -1193,6 +1233,7 @@ def upload_program_material(
 
 
 @router.delete('/program-materials/{material_id}', response={204: None})
+@_atomic_program_edit
 def delete_program_material(request, material_id: int):
     _require_program_write(request, 'edit')
     try:
@@ -1604,6 +1645,7 @@ def _build_target(request, program: Program, data: TargetCreateRequest) -> Targe
 
 
 @router.post('/programs/{program_id}/targets', response={201: TargetSchema})
+@_atomic_program_edit
 def create_target(request, program_id: int, data: TargetCreateRequest):
     _require_program_write(request, 'edit')
     program = _get_program_or_404(request, program_id)
@@ -1717,6 +1759,7 @@ def update_target(request, target_id: int, data: TargetUpdateRequest):
 
 
 @router.delete('/targets/{target_id}', response={204: None})
+@_atomic_program_edit
 def delete_target(request, target_id: int):
     _require_program_write(request, 'edit')
     target = _get_target_or_404(request, target_id)
@@ -1991,6 +2034,7 @@ def create_prompting_template(request, data: PromptingTemplateCreateRequest):
 
 
 @router.patch('/programs/templates/prompting/{template_id}', response=PromptingTemplateSchema)
+@_atomic_prompting_instruction_edit('edit')
 def update_prompting_template(request, template_id: int, data: PromptingTemplateUpdateRequest):
     _require_settings_permission(request, 'settings_prompting_templates_edit')
     try:
@@ -2019,6 +2063,7 @@ def update_prompting_template(request, template_id: int, data: PromptingTemplate
 
 
 @router.delete('/programs/templates/prompting/{template_id}', response={204: None})
+@_atomic_prompting_instruction_edit('delete')
 def delete_prompting_template(request, template_id: int):
     _require_settings_permission(request, 'settings_prompting_templates_delete')
     try:

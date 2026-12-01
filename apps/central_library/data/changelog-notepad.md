@@ -34,6 +34,17 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## program-change-acknowledgments | 2026-11-30 | Program change acknowledgments
+Version: v2.50.0
+Status: Draft
+
+**New Features**
+- **Instruction updates** on client programs shows version history and a side-by-side comparison of changed instructions, prompting steps, target instructions, and learning-material references.
+- Staff can **Mark reviewed** for a specific version or ask a question. A newer update remains pending until that version is reviewed; asking a question does not mark it reviewed.
+- Supervisors and administrators with program-edit permission can see which currently assigned staff have reviewed each version and record answers to staff questions.
+- The client's Sessions page shows pending instruction updates before recording. Reviews remain advisory and never block recording.
+- New session snapshots retain their instruction version and program instructions. Later program edits do not rewrite earlier sessions.
+
 ## staff-training-competency-tracker | 2026-11-30 | Staff training and competency tracking
 Version: v2.49.0
 Status: Draft
@@ -50,10 +61,8 @@ Version: v2.48.0
 Status: Draft
 
 **New Features**
-- Added a "Keyboard shortcuts" panel in Account → Appearance listing every
-  shortcut (Quick Jump, theme toggle, and one-key jumps to Dashboard, Clients,
-  Activities, Group Sessions, Supervision, Progress, Program Library, and
-  Settings).
+- Added a "Keyboard shortcuts" panel in Account → Appearance listing Quick Jump,
+  theme toggle, and navigation shortcuts only for pages visible in your menu.
 - Click any shortcut to record a new key combination, or reset it back to the
   default. Shortcuts only ever jump to pages you already have permission to
   view, and never trigger while typing in a text field.
