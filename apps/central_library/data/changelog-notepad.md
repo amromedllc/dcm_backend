@@ -34,6 +34,38 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## expanded-superadmin-log-categories | 2026-12-01 | Expanded superadmin log categories
+Version: v2.51.0
+Status: Draft
+
+**Improvements**
+- Superadmin Logs now separates **Application Logs**, **Error Logs**, **API Logs**, **API Error Logs**, **API Requests**, **Email Logs**, and **Security & Audit Logs**, alongside **All Logs**.
+- API request events include method, route template, response status, and duration. API Error Logs includes 4xx and 5xx responses; Error Logs filters application errors.
+- Category panels list individual events with counts and search. Select an API request to inspect its unique request ID, timestamp, method, route, status, and duration; repeated calls remain separate entries.
+- Email Logs records transport attempts and accepted/failed message counts without recipient addresses, subjects, message bodies, or provider exception details. Transport acceptance does not confirm inbox delivery.
+- Security & Audit Logs exposes event summaries without clinical identifiers or audit metadata. Existing protected audit sinks remain intact.
+- Logs remain bounded, in-memory, and local to each server process. Restart the backend to load the new middleware and email wrapper; background-worker logs are not aggregated into the web process.
+
+## categorized-superadmin-settings | 2026-12-01 | Categorized superadmin settings
+Version: v2.51.0
+Status: Draft
+
+**Improvements**
+- **Settings Control** gives superadmins a categorized landing page with Facility Settings, Developer Settings, API Settings, and Content & Updates.
+- Refreshed the superadmin workspace with a branded top bar, compact category navigation, accented settings cards, and responsive layouts for light and dark themes.
+- Category buttons show available page counts; descriptive cards open administration controls inside the same workspace. Category navigation stays visible, with page switching and a back-to-category action. The layout adapts to smaller screens and follows the current theme.
+- Delegated administrators see only categories and pages allowed by their existing access.
+- Superadmins use the category navigation inside Settings Control without the outer application sidebar. The top bar retains account access, sign out, and a link back to Settings Control.
+
+## categorized-superadmin-logs | 2026-12-01 | Categorized superadmin logs
+Version: v2.51.0
+Status: Draft
+
+**Improvements**
+- Superadmins can open **Logs** from platform navigation and switch between **API logs**, **Application logs**, and **All logs**, with manual refresh and clear empty/error states.
+- API logs separate Django request/server messages from other application messages. The viewer shows recent in-memory server logs; it does not add request-body logging or persistent log storage.
+- Shared application logs are restricted to platform superadmins.
+
 ## program-change-acknowledgments | 2026-11-30 | Program change acknowledgments
 Version: v2.50.0
 Status: Draft
@@ -61,8 +93,10 @@ Version: v2.48.0
 Status: Draft
 
 **New Features**
-- Added a "Keyboard shortcuts" panel in Account → Appearance listing Quick Jump,
-  theme toggle, and navigation shortcuts only for pages visible in your menu.
+- Added a "Keyboard shortcuts" panel in Account → Appearance listing every
+  shortcut (Quick Jump, theme toggle, and one-key jumps to Dashboard, Clients,
+  Activities, Group Sessions, Supervision, Progress, Program Library, and
+  Settings).
 - Click any shortcut to record a new key combination, or reset it back to the
   default. Shortcuts only ever jump to pages you already have permission to
   view, and never trigger while typing in a text field.
