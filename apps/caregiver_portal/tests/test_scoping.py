@@ -34,7 +34,7 @@ class CaregiverPortalScopingTests(TestCase):
     def _caregiver(self, external_client_id, email='cg@example.com'):
         return User.objects.create(
             email=email, role=User.Role.CAREGIVER,
-            external_client_id=external_client_id, organization=self.org,
+            external_client_id=external_client_id, external_admin_id=501, organization=self.org,
         )
 
     def test_scope_resolves_the_linked_client(self):
@@ -126,34 +126,16 @@ class CaregiverPortalScopingTests(TestCase):
             caregiver = self._caregiver(13086)
             self.assertEqual(portal_notes(FakeRequest(caregiver, self.org)), [])
 
-    def test_schedule_401_when_no_stored_tpms_token(self):
+    def test_schedule_without_external_token_uses_local_appointments(self):
         with schema_context(self.org.schema_name), tenant_context(self.org.pk):
-            Client.objects.create(
-                first_name='Kid', last_name='A', external_id='13086',
-                external_admin_id=501, organization=self.org,
-            )
+            Client.objects.create(first_name='Synthetic', last_name='Client', external_id='13086',
+                                  external_admin_id=501, organization=self.org)
             caregiver = self._caregiver(13086)
-            with patch('apps.caregiver_portal.api.get_tpms_access_token', return_value=None):
-                with self.assertRaises(HttpError) as ctx:
-                    portal_schedule(FakeRequest(caregiver, self.org))
-                self.assertEqual(ctx.exception.status_code, 401)
+            self.assertEqual(portal_schedule(FakeRequest(caregiver, self.org)), [])
 
-    def test_schedule_401_and_clears_token_on_tpms_auth_failure(self):
+    def test_schedule_rejects_unlinked_client_before_loading_appointments(self):
         with schema_context(self.org.schema_name), tenant_context(self.org.pk):
-            Client.objects.create(
-                first_name='Kid', last_name='A', external_id='13086',
-                external_admin_id=501, organization=self.org,
-            )
             caregiver = self._caregiver(13086)
-            with (
-                patch('apps.caregiver_portal.api.get_tpms_access_token', return_value='tok'),
-                patch('apps.caregiver_portal.api.clear_tpms_access_token') as mock_clear,
-                patch(
-                    'apps.caregiver_portal.api.list_client_portal_appointments',
-                    side_effect=TpmsAuthError('expired', status_code=401),
-                ),
-            ):
-                with self.assertRaises(HttpError) as ctx:
-                    portal_schedule(FakeRequest(caregiver, self.org))
-                self.assertEqual(ctx.exception.status_code, 401)
-                mock_clear.assert_called_once_with(caregiver.id)
+            with self.assertRaises(HttpError) as raised:
+                portal_schedule(FakeRequest(caregiver, self.org))
+            self.assertEqual(raised.exception.status_code, 403)

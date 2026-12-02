@@ -74,6 +74,36 @@ def _org_id_from_api_key(request) -> int | None:
     return APIKey.org_id_for(raw)
 
 
+def _password_flow_org_id(request):
+    """Resolve shared-host password flows from their existing local account/link."""
+    from apps.accounts.models import User, PasswordSetLink, PasswordResetLink
+    path = request.path
+    try:
+        if path == '/api/v1/auth/password-reset/request':
+            payload = json.loads(request.body or b'{}')
+            email = payload.get('email') if isinstance(payload, dict) else None
+            return User.objects.filter(email__iexact=email).values_list('organization_id', flat=True).first() if email else None
+        for prefix, model, submit in (
+            ('/api/v1/auth/password-link/', PasswordSetLink, 'set-password'),
+            ('/api/v1/auth/password-reset/', PasswordResetLink, 'confirm'),
+        ):
+            if not path.startswith(prefix):
+                continue
+            suffix = path[len(prefix):]
+            if suffix == submit:
+                payload = json.loads(request.body or b'{}')
+                token = payload.get('token') if isinstance(payload, dict) else None
+            else:
+                token = suffix
+            if not isinstance(token, str):
+                return None
+            link = model.verify(token)
+            return link.user.organization_id if link else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return None
+
+
 class TenantResolverMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -140,6 +170,15 @@ class TenantResolverMiddleware:
                             request.tenant = domains[0].tenant
                 except (ValueError, UnicodeDecodeError):
                     pass
+
+            if request.tenant is None:
+                password_org_id = _password_flow_org_id(request)
+                request.tenant = next((row.tenant for row in domains if row.tenant_id == password_org_id), None)
+
+            if request.tenant is None and request.path == '/api/v1/auth/password-reset/request':
+                response = JsonResponse({'detail': 'If an account exists for that email, a password reset link has been sent.'})
+                response['X-Request-ID'] = request_id
+                return response
 
             if request.tenant is None:
                 response = JsonResponse(

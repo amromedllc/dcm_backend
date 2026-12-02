@@ -15,7 +15,7 @@ from .models import User
 TTL = 300
 _RESERVE = "local n=tonumber(redis.call('GET',KEYS[1]) or '0'); if n>=5 then return 0 end; redis.call('INCR',KEYS[1]); if n==0 then redis.call('EXPIRE',KEYS[1],300) end; return 1"
 _CONSUME = "if redis.call('GET',KEYS[1]) == ARGV[1] then redis.call('DEL',KEYS[1]); return 1 end; return 0"
-_ACTIONS = [(r'/auth/users', {'POST'}), (r'/auth/users/\d+', {'PATCH'}),
+_ACTIONS = [(r'/home-practice/caregivers/\d+', {'PATCH', 'DELETE'}), (r'/home-practice/clients/\d+/caregivers', {'POST'}), (r'/auth/users', {'POST'}), (r'/auth/users/\d+', {'PATCH'}),
             (r'/auth/users/\d+/(password-link|mfa/remove)', {'POST'}),
             (r'/auth/admin/role-permissions', {'PUT'})]
 

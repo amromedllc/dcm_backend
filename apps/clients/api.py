@@ -62,6 +62,8 @@ from .schemas import (
     ClientSchema,
     ClientCreateRequest,
     ClientUpdateRequest,
+    BulkUpdateClientsRequest,
+    BulkUpdateClientsResult,
     StaffAssignmentSchema,
     AddStaffAssignmentRequest,
     TreatmentPlanSchema,
@@ -642,6 +644,25 @@ def update_client(request, client_id: int, data: ClientUpdateRequest):
         raise HttpError(400, 'discharge_date cannot be before intake_date')
     client.save()
     return client
+
+
+@router.post('/bulk-update', response=BulkUpdateClientsResult)
+def bulk_update_clients(request, data: BulkUpdateClientsRequest):
+    require_permission(request, 'clients_edit')
+    updates = data.dict(exclude={'client_ids'}, exclude_none=True)
+    if not updates:
+        raise HttpError(400, 'No fields to update were provided')
+
+    accessible_ids = set(
+        _get_accessible_clients(request).filter(id__in=data.client_ids).values_list('id', flat=True),
+    )
+    failed_ids = [client_id for client_id in data.client_ids if client_id not in accessible_ids]
+    if accessible_ids:
+        Client.objects.filter(id__in=accessible_ids).update(**updates, updated_at=timezone.now())
+        if 'status' in updates:
+            from .status_history import record_client_statuses
+            record_client_statuses(accessible_ids)
+    return BulkUpdateClientsResult(updated_ids=sorted(accessible_ids), failed_ids=failed_ids)
 
 
 @router.delete('/{client_id}', response={204: None})

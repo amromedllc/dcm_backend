@@ -83,9 +83,17 @@ class LoginDispatchTests(TestCase):
         OrganizationTpmsAdminId.objects.create(organization=self.org, admin_id=501)
         self.request = FakeRequest(tenant=self.org)
 
+    def _caregiver_account(self):
+        return User.objects.create_user(email='local-parent@example.com', password='synthetic-password',
+            first_name='Synthetic', last_name='Parent', role=User.Role.CAREGIVER,
+            external_client_id=13086, external_admin_id=501, organization=self.org)
+
     def _login(self, payload):
-        with patch('apps.accounts.api.tpms_authenticate_raw', return_value=payload):
-            return login(self.request, LoginRequest(email='someone@example.com', password='x'))
+        # External payloads cannot create or change local identities anymore.
+        with patch('apps.integrations.tpms_auth_client.authenticate_raw') as external:
+            result = login(self.request, LoginRequest(email='local-parent@example.com', password='synthetic-password'))
+            external.assert_not_called()
+            return result
 
     def test_client_portal_login_never_yields_staff_role(self):
         """Core regression test for the pre-existing bug."""
@@ -94,6 +102,7 @@ class LoginDispatchTests(TestCase):
                 first_name='Antony', last_name='R', external_id='13086',
                 external_admin_id=501, organization=self.org,
             )
+            self._caregiver_account()
             tokens = self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)
             self.assertEqual(tokens.role, User.Role.CAREGIVER)
             user = User.objects.get(id=tokens.user_id)
@@ -117,6 +126,7 @@ class LoginDispatchTests(TestCase):
                 first_name='Antony', last_name='R', external_id='13086',
                 external_admin_id=501, organization=self.org,
             )
+            self._caregiver_account()
             tokens = self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)
             self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)
 
@@ -148,6 +158,7 @@ class LoginDispatchTests(TestCase):
                 first_name='Antony', last_name='R', external_id='13086',
                 external_admin_id=501, organization=self.org,
             )
+            self._caregiver_account()
             self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)
 
         job = PullJob.objects.get(job_type=PullJob.JobType.APPOINTMENTS)
@@ -201,9 +212,10 @@ class LoginDispatchTests(TestCase):
 
     def test_client_portal_login_without_local_client_row_is_403(self):
         with schema_context(self.org.schema_name), tenant_context(self.org.pk):
-            with self.assertRaises(HttpError) as ctx:
+            self._caregiver_account()
+            with self.assertRaises(HttpError) as raised:
                 self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)
-            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertEqual(raised.exception.status_code, 403)
 
     def test_superuser_can_login_with_local_password(self):
         superuser = User.objects.create_superuser(
@@ -251,49 +263,39 @@ class LoginDispatchTests(TestCase):
                 login(self.request, LoginRequest(email=local_user.email, password='secret-pass'))
             self.assertEqual(ctx.exception.status_code, 401)
 
-    def test_client_portal_login_wrong_practice_is_401(self):
+    def test_client_portal_login_wrong_practice_is_403(self):
         with schema_context(self.org.schema_name), tenant_context(self.org.pk):
-            Client.objects.create(
-                first_name='Antony', last_name='R', external_id='13086',
-                external_admin_id=999,  # not in this org's tpms_admin_ids
-                organization=self.org,
-            )
-            with self.assertRaises(HttpError) as ctx:
+            Client.objects.create(first_name='Synthetic', last_name='Client', external_id='13086',
+                                  external_admin_id=999, organization=self.org)
+            self._caregiver_account()
+            with self.assertRaises(HttpError) as raised:
                 self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)
-            self.assertEqual(ctx.exception.status_code, 401)
+            self.assertEqual(raised.exception.status_code, 403)
 
-    def test_unusual_but_non_client_account_type_still_logs_in_as_staff(self):
-        """Staff is the default path, not an allowlisted one — TPMS's real
-        account_type values for staff/admin logins vary more than any
-        hardcoded set could reliably enumerate (this is the exact bug that
-        broke real staff logins during manual testing of this feature)."""
+    def test_external_payload_cannot_provision_staff(self):
         with schema_context(self.org.schema_name), tenant_context(self.org.pk):
-            tokens = self._login({**STAFF_LOGIN_PAYLOAD, 'account_type': 'something_unforeseen'})
-            self.assertEqual(tokens.role, User.Role.STAFF)
+            with self.assertRaises(HttpError) as raised:
+                self._login({**STAFF_LOGIN_PAYLOAD, 'account_type': 'something_unforeseen'})
+            self.assertEqual(raised.exception.status_code, 401)
+            self.assertFalse(User.objects.filter(email='local-parent@example.com').exists())
 
     def test_staff_login_blocked_if_email_already_caregiver(self):
         with schema_context(self.org.schema_name), tenant_context(self.org.pk):
-            Client.objects.create(
-                first_name='Antony', last_name='R', external_id='13086',
-                external_admin_id=501, organization=self.org,
-            )
-            self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)  # provisions the caregiver row
-            staff_payload = {**STAFF_LOGIN_PAYLOAD, 'email': 'anto@amromed.org'}
-            with self.assertRaises(HttpError) as ctx:
-                self._login(staff_payload)
-            self.assertEqual(ctx.exception.status_code, 409)
+            user = self._caregiver_account()
+            with self.assertRaises(HttpError):
+                login(self.request, LoginRequest(email=user.email, password='incorrect-password'))
+            user.refresh_from_db()
+            self.assertEqual(user.role, User.Role.CAREGIVER)
 
     def test_caregiver_login_blocked_if_email_already_staff(self):
         with schema_context(self.org.schema_name), tenant_context(self.org.pk):
-            Client.objects.create(
-                first_name='Antony', last_name='R', external_id='13086',
-                external_admin_id=501, organization=self.org,
-            )
-            staff_payload = {**STAFF_LOGIN_PAYLOAD, 'email': 'anto@amromed.org'}
-            self._login(staff_payload)  # provisions the staff row
-            with self.assertRaises(HttpError) as ctx:
+            user = User.objects.create_user(email='local-parent@example.com', password='staff-password',
+                first_name='Synthetic', last_name='Staff', role=User.Role.STAFF,
+                external_admin_id=501, organization=self.org)
+            with self.assertRaises(HttpError):
                 self._login(CLIENT_PORTAL_LOGIN_PAYLOAD)
-            self.assertEqual(ctx.exception.status_code, 409)
+            user.refresh_from_db()
+            self.assertEqual(user.role, User.Role.STAFF)
 
 
 class UserModelConstraintTests(TestCase):

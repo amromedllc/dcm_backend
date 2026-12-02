@@ -245,3 +245,86 @@ class OrganizationReportingTests(TestCase):
         for frm, to, group in cases:
             with self.assertRaises(HttpError):
                 self.report(frm, to, group)
+
+    def attention(self):
+        return self.report()['clinical_attention']
+
+    def missing_candidate(self, client=None):
+        from apps.programs.models import TargetStatus
+        TargetStatus.objects.get_or_create(key='acquisition', defaults={
+            'label': 'Acquisition', 'is_active': True, 'is_staff_visible': True})
+        target = self.target(client)
+        run = self.session(client=client)
+        run.program_snapshot = {'programs': [{'id': target.program_id, 'targets': [
+            {'id': target.pk, 'measurement_type': 'discrete_trial'}]}]}
+        run.save()
+        return target, run
+
+    def test_attention_snapshot_aliases_and_late_trial(self):
+        from apps.sessions.models import TrialEvent
+        target, _ = self.missing_candidate()
+        data = self.attention()['missing_target_data']
+        self.assertEqual(data['total'], 1)
+        self.assertEqual(data['items'][0]['client_id'], self.client_a.pk)
+        self.assertEqual(data['items'][0]['target_id'], target.pk)
+        run = self.session(status='open')
+        TrialEvent.objects.create(session_run=run, target_id=target.pk, target_name='Synthetic',
+                                  trial_number=1, response_score=0, prompt_level_label='', recorded_at=NOW)
+        self.assertEqual(self.attention()['missing_target_data']['total'], 0)
+
+    def test_attention_requires_completed_snapshot_and_eligible_target(self):
+        from apps.programs.models import TargetStatus
+        self.target()
+        self.session()
+        target, run = self.missing_candidate()
+        run.status = 'open'
+        run.save()
+        self.assertEqual(self.attention()['missing_target_data']['total'], 0)
+        run.status = 'approved'
+        run.save()
+        TargetStatus.objects.filter(key='acquisition').update(is_staff_visible=False)
+        self.assertEqual(self.attention()['missing_target_data']['total'], 0)
+        TargetStatus.objects.filter(key='acquisition').update(is_staff_visible=True)
+        target.program.status = 'archived'
+        target.program.save()
+        self.assertEqual(self.attention()['missing_target_data']['total'], 0)
+
+    def test_attention_cross_practice_and_organization_rejected(self):
+        self.missing_candidate(self.client_b)
+        self.session(status='submitted', client=self.client_b, submitted=NOW - timedelta(days=4))
+        with tenant_context(self.other.pk):
+            SessionRun.objects.create(external_client_id=1001, status='submitted',
+                                      submitted_at=NOW - timedelta(days=5))
+        data = self.attention()
+        self.assertEqual(data['missing_target_data']['total'], 0)
+        self.assertEqual(data['overdue_reviews']['sessions']['total'], 0)
+
+    def test_attention_review_boundary_unknown_dates_and_limit(self):
+        for _ in range(22):
+            self.session(status='submitted', submitted=NOW - timedelta(days=3))
+        self.session(status='submitted', submitted=None)
+        self.session(status='submitted', submitted=NOW + timedelta(days=1))
+        self.session(status='submitted', submitted=NOW - timedelta(days=3) + timedelta(seconds=1))
+        data = self.attention()['overdue_reviews']['sessions']
+        self.assertEqual(data['total'], 22)
+        self.assertEqual(len(data['items']), 20)
+        self.assertEqual(data['items'][0]['wait_days'], 3)
+
+    def test_attention_current_despite_historical_report_range(self):
+        self.missing_candidate()
+        LessonNote.objects.create(external_client_id=1001, status='submitted', note_date=NOW.date(),
+                                  submitted_at=NOW - timedelta(days=4))
+        data = self.report(date(2026, 9, 1), date(2026, 9, 30))['clinical_attention']
+        self.assertEqual(data['missing_target_data']['total'], 1)
+        self.assertEqual(data['overdue_reviews']['notes']['total'], 1)
+
+    def test_attention_old_sessions_and_behavior_types_excluded(self):
+        target, run = self.missing_candidate()
+        run.started_at = NOW - timedelta(days=8)
+        run.save()
+        self.assertEqual(self.attention()['missing_target_data']['total'], 0)
+        run.started_at = NOW
+        run.save()
+        target.measurement_type = 'rate'
+        target.save()
+        self.assertEqual(self.attention()['missing_target_data']['total'], 0)

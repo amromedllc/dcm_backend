@@ -1323,14 +1323,17 @@ def _resolve_measurement_fields(
     measurement_type: str,
     measurement: str | None,
     timer_type: str | None,
-) -> tuple[str, str]:
-    """Normalize (measurement, timer_type) against the target type.
+    timer_duration_seconds: int | None = None,
+) -> tuple[str, str, int | None]:
+    """Normalize (measurement, timer_type, timer_duration_seconds) against the target type.
 
     - blank/None measurement -> the default for this target type
     - a measurement not valid for this target type -> 400
     - timer_type is only kept for target types in TIMER_TARGET_TYPES (rate); an
       explicit timer_type on any other target type is a 400. A rate target with
       no timer_type falls back to count_up.
+    - timer_duration_seconds is only kept (and required, > 0) when the resolved
+      timer_type is COUNTDOWN; it's cleared to None for every other timer_type.
     """
     valid = allowed_measurements(measurement_type)
     resolved_measurement = measurement or default_measurement(measurement_type)
@@ -1349,7 +1352,15 @@ def _resolve_measurement_fields(
     elif resolved_timer:
         raise HttpError(400, 'timer_type only applies to rate targets')
 
-    return resolved_measurement, resolved_timer
+    resolved_duration: int | None = None
+    if resolved_timer == Target.TimerType.COUNTDOWN:
+        if not timer_duration_seconds or timer_duration_seconds <= 0:
+            raise HttpError(400, 'timer_duration_seconds is required when timer_type is countdown')
+        resolved_duration = timer_duration_seconds
+    elif timer_duration_seconds:
+        raise HttpError(400, 'timer_duration_seconds only applies when timer_type is countdown')
+
+    return resolved_measurement, resolved_timer, resolved_duration
 
 
 def _workflow_objective_key(template: WorkflowTemplate) -> str:
@@ -1622,10 +1633,11 @@ def _build_target(request, program: Program, data: TargetCreateRequest) -> Targe
         target_data['current_prompt_level_index'] = _initial_prompt_level_index(template)
     _validate_interval_warning_sound(target_data.get('interval_warning_sound'))
     _require_sub_items_if_needed(target_data['measurement_type'], target_data['sub_items'])
-    target_data['measurement'], target_data['timer_type'] = _resolve_measurement_fields(
+    target_data['measurement'], target_data['timer_type'], target_data['timer_duration_seconds'] = _resolve_measurement_fields(
         target_data['measurement_type'],
         target_data.get('measurement'),
         target_data.get('timer_type'),
+        target_data.get('timer_duration_seconds'),
     )
     if target_data.get('workflow_template_id'):
         _validate_workflow_matches_measurement(request, target_data.get('workflow_template_id'), target_data['measurement'])
@@ -1695,14 +1707,15 @@ def update_target(request, target_id: int, data: TargetUpdateRequest):
         updates.get('prompting_template_id', target.prompting_template_id),
         target.program,
     )
-    if mt_changed or 'measurement' in updates or 'timer_type' in updates:
+    if mt_changed or 'measurement' in updates or 'timer_type' in updates or 'timer_duration_seconds' in updates:
         # When the target type changes without an explicit measurement/timer,
         # reset those to the new type's default rather than carrying over a
         # now-invalid value.
-        target.measurement, target.timer_type = _resolve_measurement_fields(
+        target.measurement, target.timer_type, target.timer_duration_seconds = _resolve_measurement_fields(
             target.measurement_type,
             updates['measurement'] if 'measurement' in updates else (None if mt_changed else target.measurement),
             updates['timer_type'] if 'timer_type' in updates else (None if mt_changed else target.timer_type),
+            updates['timer_duration_seconds'] if 'timer_duration_seconds' in updates else (None if mt_changed else target.timer_duration_seconds),
         )
     if target.workflow_template_id:
         if 'workflow_template_id' in updates:
@@ -1954,19 +1967,19 @@ def bulk_update_targets(request, program_id: int, data: BulkUpdateTargetsRequest
         if missing_sub_items:
             raise HttpError(400, f'{updates["measurement_type"]} requires targets to already have sub_items')
 
-    if 'measurement' in updates or 'timer_type' in updates:
+    if 'measurement' in updates or 'timer_type' in updates or 'timer_duration_seconds' in updates:
         # The valid set depends on the target type — require it in the same
         # request so the combination is unambiguous across the whole batch.
         if 'measurement_type' not in updates:
-            raise HttpError(400, 'measurement_type is required when bulk-setting measurement or timer_type')
-        updates['measurement'], updates['timer_type'] = _resolve_measurement_fields(
-            updates['measurement_type'], updates.get('measurement'), updates.get('timer_type'),
+            raise HttpError(400, 'measurement_type is required when bulk-setting measurement, timer_type, or timer_duration_seconds')
+        updates['measurement'], updates['timer_type'], updates['timer_duration_seconds'] = _resolve_measurement_fields(
+            updates['measurement_type'], updates.get('measurement'), updates.get('timer_type'), updates.get('timer_duration_seconds'),
         )
     elif 'measurement_type' in updates:
         # Target type changed without an explicit measurement — reset both to
         # the new type's default so no row is left on an invalid combination.
-        updates['measurement'], updates['timer_type'] = _resolve_measurement_fields(
-            updates['measurement_type'], None, None,
+        updates['measurement'], updates['timer_type'], updates['timer_duration_seconds'] = _resolve_measurement_fields(
+            updates['measurement_type'], None, None, None,
         )
 
     selected = list(Target.objects.filter(id__in=data.target_ids, program_id=program_id))
@@ -2710,6 +2723,7 @@ def _copy_program_to_client(source: Program, client_id: int, user) -> Program:
             measurement_type=t.measurement_type,
             measurement=t.measurement,
             timer_type=t.timer_type,
+            timer_duration_seconds=t.timer_duration_seconds,
             sub_items=reset_sub_items,
             sub_item_progression=t.sub_item_progression,
             default_sub_measurement_type=t.default_sub_measurement_type,
@@ -2824,6 +2838,7 @@ def _duplicate_org_program(source: Program, user, name: str | None = None) -> Pr
             measurement_type=t.measurement_type,
             measurement=t.measurement,
             timer_type=t.timer_type,
+            timer_duration_seconds=t.timer_duration_seconds,
             sub_items=t.sub_items,
             sub_item_progression=t.sub_item_progression,
             default_sub_measurement_type=t.default_sub_measurement_type,
@@ -2910,6 +2925,7 @@ def _serialize_central_program(
                 'id': target.id, 'name': target.name, 'status': 'waiting',
                 'measurement_type': target.measurement_type,
                 'measurement': target.measurement, 'timer_type': target.timer_type,
+                'timer_duration_seconds': target.timer_duration_seconds,
                 'display_order': target.display_order, 'is_visible_to_staff': target.is_visible_to_staff,
                 'already_copied': target.name in copied_names,
                 'setting_ids': [setting.pk for setting in target.settings.all()],
@@ -3028,6 +3044,7 @@ def _serialize_superadmin_central_target(target: CentralTarget) -> dict:
         'measurement_type': target.measurement_type,
         'measurement': target.measurement,
         'timer_type': target.timer_type,
+        'timer_duration_seconds': target.timer_duration_seconds,
         'sub_items': target.sub_items,
         'sd_text': target.sd_text,
         'teaching_instructions': target.teaching_instructions,
@@ -3068,6 +3085,7 @@ def _serialize_superadmin_central_program(program: CentralProgram, request, incl
                 'measurement_type': target.measurement_type,
                 'measurement': target.measurement,
                 'timer_type': target.timer_type,
+                'timer_duration_seconds': target.timer_duration_seconds,
                 'display_order': target.display_order,
                 'is_visible_to_staff': target.is_visible_to_staff,
             }
@@ -3078,13 +3096,14 @@ def _serialize_superadmin_central_program(program: CentralProgram, request, incl
     }
 
 
-def _normalize_central_target_payload(payload) -> tuple[str, str]:
+def _normalize_central_target_payload(payload) -> tuple[str, str, int | None]:
     measurement_type = payload.measurement_type
     _validate_measurement_type(measurement_type, allow_legacy=False)
     return _resolve_measurement_fields(
         measurement_type,
         payload.measurement,
         payload.timer_type,
+        payload.timer_duration_seconds,
     )
 
 
@@ -3234,7 +3253,7 @@ def superadmin_create_central_target(request, program_id: int, data: CentralTarg
 
 
 def _create_central_target(program, data: CentralTargetRequest, *, display_order=None):
-    measurement, timer_type = _normalize_central_target_payload(data)
+    measurement, timer_type, timer_duration_seconds = _normalize_central_target_payload(data)
     linked_settings = validate_setting_links(data.setting_ids, target=True)
     _validate_central_target_settings(linked_settings, measurement)
     _validate_central_sub_items(data.sub_items)
@@ -3245,6 +3264,7 @@ def _create_central_target(program, data: CentralTargetRequest, *, display_order
         measurement_type=data.measurement_type,
         measurement=measurement,
         timer_type=timer_type,
+        timer_duration_seconds=timer_duration_seconds,
         sub_items=data.sub_items,
         sd_text=data.sd_text,
         teaching_instructions=data.teaching_instructions,
@@ -3272,14 +3292,16 @@ def superadmin_update_central_target(request, target_id: int, data: CentralTarge
         measurement_type=next_measurement_type,
         measurement=updates.get('measurement', target.measurement),
         timer_type=updates.get('timer_type', target.timer_type),
+        timer_duration_seconds=updates.get('timer_duration_seconds', target.timer_duration_seconds),
     )
-    measurement, timer_type = _normalize_central_target_payload(measurement_payload)
+    measurement, timer_type, timer_duration_seconds = _normalize_central_target_payload(measurement_payload)
     _validate_central_target_settings(linked_settings, measurement)
     for field, value in updates.items():
-        if field not in {'measurement', 'timer_type'}:
+        if field not in {'measurement', 'timer_type', 'timer_duration_seconds'}:
             setattr(target, field, _clean_central_configuration(value) if field == 'configuration' else value)
     target.measurement = measurement
     target.timer_type = timer_type
+    target.timer_duration_seconds = timer_duration_seconds
     target.save()
     if ids is not None:
         target.settings.set(linked_settings)
@@ -3426,8 +3448,8 @@ def _append_central_targets(dest: Program, targets, user) -> None:
         linked = pull_links(t, user)
         prompting = linked.get('prompting', [(None, dest.prompting_template)])[0][1]
         workflow = linked.get('workflow', [(None, dest.workflow_template)])[0][1]
-        measurement, timer_type = _resolve_measurement_fields(
-            t.measurement_type, t.measurement or None, t.timer_type or None,
+        measurement, timer_type, timer_duration_seconds = _resolve_measurement_fields(
+            t.measurement_type, t.measurement or None, t.timer_type or None, t.timer_duration_seconds,
         )
         if workflow and not _workflow_matches_measurement(workflow, measurement):
             if linked.get('workflow'):
@@ -3455,7 +3477,8 @@ def _append_central_targets(dest: Program, targets, user) -> None:
             raise HttpError(400, f'Automatic mastery for "{t.name}" requires a compatible workflow')
         copied = Target.objects.create(
             program=dest, name=t.name, measurement_type=t.measurement_type,
-            measurement=measurement, timer_type=timer_type, sub_items=sub_items,
+            measurement=measurement, timer_type=timer_type, timer_duration_seconds=timer_duration_seconds,
+            sub_items=sub_items,
             sd_text=t.sd_text, teaching_instructions=t.teaching_instructions,
             display_order=start_order + i, is_visible_to_staff=t.is_visible_to_staff,
             prompting_template=prompting, workflow_template=workflow, status=status,

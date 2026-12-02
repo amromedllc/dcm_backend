@@ -152,6 +152,10 @@ PERMISSION_DEFAULTS: dict[str, dict[str, bool]] = {
         # Admin
         'admin_users_view': True,
         'admin_users_edit': True,
+        'caregivers_view': True,
+        'caregivers_create': True,
+        'caregivers_edit': True,
+        'caregivers_delete': True,
         'admin_privileges': True,
         'admin_authentication_settings': True,
         'admin_integrations_settings': True,
@@ -275,6 +279,10 @@ PERMISSION_DEFAULTS: dict[str, dict[str, bool]] = {
         # Admin
         'admin_users_view': True,
         'admin_users_edit': True,
+        'caregivers_view': False,
+        'caregivers_create': False,
+        'caregivers_edit': False,
+        'caregivers_delete': False,
         'admin_privileges': True,
         'admin_authentication_settings': True,
         'admin_integrations_settings': True,
@@ -398,6 +406,10 @@ PERMISSION_DEFAULTS: dict[str, dict[str, bool]] = {
         # Admin
         'admin_users_view': False,
         'admin_users_edit': False,
+        'caregivers_view': False,
+        'caregivers_create': False,
+        'caregivers_edit': False,
+        'caregivers_delete': False,
         'admin_privileges': False,
         'admin_authentication_settings': False,
         'admin_integrations_settings': False,

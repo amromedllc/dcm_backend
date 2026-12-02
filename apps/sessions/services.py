@@ -241,6 +241,7 @@ def build_program_snapshot(
                 'measurement': target.measurement,
                 'rate_observation_mode': rate_observation_mode if target.measurement_type == 'rate' and target.measurement in {'rate_per_minute', 'rate_per_hour'} else None,
                 'timer_type': target.timer_type,
+                'timer_duration_seconds': target.timer_duration_seconds,
                 'sub_items': _snapshot_sub_items(target),
                 'sub_item_progression': target.sub_item_progression,
                 'sd_text': instruction_targets.get(target.pk, {}).get('sd_text', target.sd_text),

@@ -34,6 +34,88 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## rate-target-countdown-session-timer | 2026-12-02 | Countdown and session-linked timers for Rate targets
+Version: v2.55.0
+Status: Draft
+
+**New Features**
+- Rate targets can now use a **Countdown** timer that counts down from a configured length and automatically ends the observation window when it reaches zero, instead of only counting up.
+- Rate targets can also use **Link to Session Timer**, which ties the observation window to the whole session's elapsed time, so there's no separate Start/Stop step — tallying is available for the full session.
+
+**Improvements**
+- When a Rate target's timer type is set to Countdown, the target editor now asks for a countdown length (in seconds) and requires it before saving.
+
+## bulk-edit-clients | 2026-12-02 | Bulk edit clients from the Clients page
+Version: v2.54.0
+Status: Draft
+
+**New Features**
+- Select several clients on the **Clients** page, either one at a time or with a header checkbox for everyone on the page, and change their status for all of them at once.
+- A selection bar at the bottom shows how many clients are selected and opens **Bulk Edit**.
+- Bulk Edit previews each client's current → new status before you apply. If some clients can't be updated, you'll see which ones; they stay selected so you can retry.
+
+**Improvements**
+- Bulk edit is available to anyone with the Clients edit privilege. Select-all covers only the clients currently shown on the page, and the change can't be undone once applied.
+
+## caregiver-notification-inbox | 2026-12-02 | Caregiver notification inbox
+Version: v2.53.0
+Status: Draft
+
+**New Features**
+- **Family Portal → Notifications** brings home-practice assignments, revised activities and clinician review updates into a dedicated inbox with an unread badge.
+- Caregivers can open the related schedule or home-practice page, mark individual updates as read, mark all as read and filter unread updates.
+- In-app appointment reminders appear when a scheduled appointment starts within 30 minutes. Duplicate task runs do not repeat the same reminder; rescheduled appointments can receive a new reminder.
+
+<!-- developer-fix -->
+Apply caregiver_portal migration 0002 to all existing tenant schemas before serving this change, then restart the API and Celery worker. Appointment reminders use the existing five-minute Celery Beat task and require both worker and Beat to be running. These events are in-app only; existing staff/email notification settings and delivery remain separate. Inbox reads and writes require the active caregiver's current client and recipient binding. Reassignment hides old-client updates. No clinical narrative or feedback text is copied into notification bodies.
+<!-- /developer-fix -->
+
+## 2026-12-02-local-caregiver-accounts | 2026-12-02 | Local caregiver accounts
+Version: v2.53.0
+Status: Draft
+
+**New Features**
+- The dedicated **Admin → Caregivers** page lists caregiver accounts, linked clients and invitation status. A dedicated **Caregivers** section in **Admin → Privileges** provides separate View, Create, Edit and Delete controls, all enabled for admins by default. Other roles can receive these permissions independently. Authorized users can create accounts, edit names, email and linked client, send invitations, activate or deactivate access and delete accounts. Deletion retains clinical history and audit records. Client, organization and facility access boundaries still apply.
+
+**Improvements**
+- Caregivers sign in with a Progressly password and can use Forgot password, without depending on TherapyPMS login.
+- The caregiver schedule uses appointments stored in Progressly.
+- The family schedule groups appointments by day, adds Today/7-day/30-day date shortcuts and status filters, and shows clearer provider, time and session actions. The layout uses the available screen width with a slimmer sidebar, compact filters and a smaller empty state that offers earlier appointments. Progress, Notes, note details, session viewing and Home Practice also use the full available content width with consistent responsive padding.
+- The family portal now follows the staff app design, with a collapsible desktop sidebar, mobile navigation drawer, matching light/dark styling and consistent page spacing. Navigation remains limited to the linked client’s Schedule, Progress, Notes and Home Practice.
+- Caregiver profiles include optional relationship, phone number, preferred contact method and preferred language. The caregiver list also shows last login and account creation date.
+- Changing a caregiver’s email or client signs out existing sessions and expires previous password links. Earlier practice assignments and reports stay with their original client.
+- Caregiver management follows the existing admin page design, with a table, status badges, pagination and dialogs for account creation and password links.
+
+<!-- developer-fix -->
+Apply accounts migrations 0026–0028 to the shared schema before serving this change. Existing caregiver accounts need a local password setup/reset. Local client links remain organization- and facility-scoped; legacy external links are retained.
+<!-- /developer-fix -->
+
+## caregiver-home-practice-review | 2026-12-02 | Caregiver home practice and clinician review
+Version: v2.52.0
+Status: Draft
+
+**New Features**
+- **Caregiver Practice** on a client's page lets authorized supervisors and administrators assign home activities to a linked caregiver, with instructions, a due date and optional program/target links.
+- Caregivers use **Family Portal → Home Practice** to report attempts and successful responses, add notes, or explain why they could not practice. Clinicians can filter reports awaiting review and send feedback.
+- Revisions preserve earlier instructions and reports; archiving stops new reports while retaining history. Caregiver observations remain separate from clinical session data and never automatically change mastery. Missing reports are not scored as failures.
+- Initial release supports online web use with existing linked caregiver accounts; video uploads, offline reporting and automatic reminders are not included.
+
+## login-dark-mode-text-visibility | 2026-12-02 | Login text visibility in dark mode
+Version: v2.51.1
+Status: Draft
+
+**Fixed Issues**
+- Email and password fields now use theme-aware text colors so entered text and password dots remain readable in dark mode.
+
+## clinical-attention-organization-analytics | 2026-12-01 | Clinical attention in organization analytics
+Version: v2.51.0
+Status: Draft
+
+**New Features**
+- **Needs attention** in Reporting → Organization Analytics lists submitted sessions and notes waiting at least three days for review, with links to existing screens.
+- Flags active skill-acquisition discrete-trial targets available in submitted or approved sessions during the last seven days with no saved trials in sessions started in that window. Signals use session snapshots and the viewer's authorized client scope; they do not score missing data as failure or change clinical status.
+- Filter by overdue reviews or missing target data. Findings are current regardless of the report date range; each list shows up to 20 items with total counts. Refresh after offline data syncs to update findings.
+
 ## expanded-superadmin-log-categories | 2026-12-01 | Expanded superadmin log categories
 Version: v2.51.0
 Status: Draft

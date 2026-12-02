@@ -179,6 +179,7 @@ class TargetSummarySchema(TargetCodeSchema):
     measurement_type: str = ''
     measurement: str = ''
     timer_type: str = ''
+    timer_duration_seconds: int | None = None
     display_order: int
     is_visible_to_staff: bool
     # Central Library targets only — whether this target is already copied
@@ -338,6 +339,7 @@ class TargetSchema(TargetCodeSchema):
     measurement_type: str
     measurement: str = ''
     timer_type: str = ''
+    timer_duration_seconds: int | None = None
     # Each sub_item (step) may carry: measurement_type ('discrete_trial' |
     # 'duration'), measurement, prompting_template_id, workflow_template_id,
     # in addition to key/label/status.
@@ -382,6 +384,7 @@ class TargetCreateRequest(Schema):
     # that is invalid for the chosen measurement_type is a 400 (see api.py).
     measurement: str = ''
     timer_type: str = ''
+    timer_duration_seconds: int | None = None
     sub_items: list[dict] = []
     sub_item_progression: Target.SubItemProgression = Target.SubItemProgression.FORWARD
     default_sub_measurement_type: str = 'discrete_trial'
@@ -412,6 +415,7 @@ class TargetUpdateRequest(Schema):
     measurement_type: str | None = None
     measurement: str | None = None
     timer_type: str | None = None
+    timer_duration_seconds: int | None = None
     sub_items: list[dict] | None = None
     sub_item_progression: Target.SubItemProgression | None = None
     default_sub_measurement_type: str | None = None
@@ -448,6 +452,7 @@ class BulkUpdateTargetsRequest(Schema):
     measurement_type: str | None = None
     measurement: str | None = None
     timer_type: str | None = None
+    timer_duration_seconds: int | None = None
     sd_text: str | None = None
     teaching_instructions: str | None = None
     prompting_template_id: int | None = None
@@ -731,6 +736,7 @@ class CentralTargetSchema(TargetCodeSchema):
     measurement_type: str
     measurement: str
     timer_type: str
+    timer_duration_seconds: int | None = None
     sub_items: list[dict]
     sd_text: str
     teaching_instructions: str
@@ -746,6 +752,7 @@ class CentralTargetRequest(Schema):
     measurement_type: str = 'discrete_trial'
     measurement: str = ''
     timer_type: str = ''
+    timer_duration_seconds: int | None = None
     sub_items: list[dict] = []
     sd_text: str = ''
     teaching_instructions: str = ''
@@ -761,6 +768,7 @@ class CentralTargetUpdateRequest(Schema):
     measurement_type: str | None = None
     measurement: str | None = None
     timer_type: str | None = None
+    timer_duration_seconds: int | None = None
     sub_items: list[dict] | None = None
     sd_text: str | None = None
     teaching_instructions: str | None = None

@@ -119,7 +119,10 @@ def get_organization_report(request, date_from, date_to, group_by, zone):
         trend.append({'period': day.isoformat(), 'active': active if not unknown else None,
                       'inactive': inactive if not unknown else None, 'unknown_clients': unknown})
 
+    from .clinical_attention import get_clinical_attention
+
     return {
+        'clinical_attention': get_clinical_attention(clients, ids, now),
         'date_from': date_from, 'date_to': date_to, 'group_by': group_by, 'timezone': str(zone), 'generated_at': now,
         'scope': 'Current authorized client cohort; practice restrictions apply.', 'ambiguous_identifiers_excluded': ambiguous,
         'sessions': counts, 'session_trend': session_trend,

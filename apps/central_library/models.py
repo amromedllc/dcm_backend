@@ -179,6 +179,7 @@ class CentralTarget(models.Model):
     )
     measurement = models.CharField(max_length=32, blank=True, default='')
     timer_type = models.CharField(max_length=20, blank=True, default='')
+    timer_duration_seconds = models.PositiveIntegerField(null=True, blank=True, default=None)
     sub_items = models.JSONField(default=list, blank=True)
     sd_text = models.TextField(blank=True, verbose_name='Discriminative Stimulus')
     teaching_instructions = models.TextField(blank=True)

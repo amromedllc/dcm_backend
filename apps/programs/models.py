@@ -294,6 +294,7 @@ class Target(TenantAwareModel):
         blank=True,
         default='',
     )
+    timer_duration_seconds = models.PositiveIntegerField(null=True, blank=True, default=None)
     # Ordered list of {"key": str, "label": str}. Used by task_analysis (sequential
     # steps), set_of_targets (independent items), and shaping (approximation levels,
     # last entry = terminal/goal level). Unused (empty) by every other measurement type.

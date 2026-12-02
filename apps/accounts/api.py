@@ -93,18 +93,13 @@ from .schemas import (
 from apps.clients.models import Client
 from apps.integrations.tpms_auth_client import (
     TpmsAuthError,
-    authenticate_raw as tpms_authenticate_raw,
-    account_type_of,
-    normalize_client_portal_payload,
     clear_tpms_access_token,
     get_ios_personal_info,
     get_ios_time_zone,
     get_tpms_access_token,
-    store_tpms_access_token,
 )
 
 
-_CLIENT_ACCOUNT_TYPES = {'client', 'patient'}
 
 # Self-service password-reset link: how long a requested link stays valid,
 # and the minimum gap between two requests for the same account (mirrors
@@ -183,27 +178,15 @@ def _queue_login_appointment_sync(user: User, tenant_id: int) -> None:
 @router.post('/login', response=LoginResponse, auth=None)
 @audit_security('auth.login')
 def login(request, data: LoginRequest):
-    """
-    Staff/provider accounts authenticate locally against their DCM password
-    — no TherapyPMS round trip. That password only exists once an admin has
-    shared a password-set link and the provider has used it (see
-    generate_password_set_link / submit_password_set_link below); a synced
-    provider who hasn't done that yet cannot log in here, by design — sync
-    (apps.integrations.tpms_pull.pull_providers) is now the only place a
-    staff-side DCM User gets provisioned, not this endpoint.
-
-    Caregiver/client-portal accounts are unaffected by that cutover and
-    still authenticate live through TherapyPMS's /ios/login — see
-    _tpms_caregiver_auth. A caregiver never has a usable DCM password, so
-    the local_user lookup below deliberately excludes that role and falls
-    through to the TPMS path unchanged.
-    """
+    """Authenticate existing staff and caregiver accounts with local passwords."""
     tenant = getattr(request, 'tenant', None)
     if tenant is None:
         raise HttpError(401, 'Invalid email or password')
 
-    local_user = User.objects.filter(email__iexact=data.email).exclude(role=User.Role.CAREGIVER).first()
+    local_user = User.objects.filter(email__iexact=data.email).first()
     if local_user is not None:
+        if local_user.role == User.Role.CAREGIVER:
+            return _mfa_gate(tenant, _caregiver_local_auth(request, tenant, local_user, data.password))
         if local_user.is_superuser or user_has_any_delegated_permission(local_user):
             platform_tokens = _platform_local_auth(request, tenant, data.email, data.password)
             if platform_tokens is None:
@@ -211,16 +194,6 @@ def login(request, data: LoginRequest):
             return _mfa_gate(tenant, platform_tokens)
         return _mfa_gate(tenant, _staff_local_auth(tenant, local_user, data.password))
 
-    try:
-        payload = tpms_authenticate_raw(data.email, data.password)
-    except TpmsAuthError as exc:
-        message = str(exc) or 'Invalid email or password'
-        if 'unavailable' in message.lower() or 'invalid response' in message.lower():
-            raise HttpError(502, message) from exc
-        raise HttpError(401, 'Invalid email or password') from exc
-
-    if account_type_of(payload) in _CLIENT_ACCOUNT_TYPES:
-        return _mfa_gate(tenant, _tpms_caregiver_auth(request, tenant, data.email, payload))
     raise HttpError(401, 'Invalid email or password')
 
 
@@ -620,12 +593,18 @@ def _verify_actor_password(user: User, password: str) -> bool:
 @router.post('/users/{user_id}/mfa/remove', response={204: None}, auth=jwt_auth)
 @audit_security('auth.mfa_remove')
 def remove_user_mfa(request, user_id: int, data: MfaRemoveRequest):
-    require_permission(request, 'admin_users_edit')
-    step_up.require_step_up(request)
     try:
         user = User.objects.get(_same_practice_q(request.user), id=user_id)
     except User.DoesNotExist:
         raise HttpError(404, 'User not found')
+    if user.role == User.Role.CAREGIVER:
+        require_permission(request, 'caregivers_view')
+        require_permission(request, 'caregivers_edit')
+        if user.organization_id != request.tenant.pk or user.external_admin_id != request.user.external_admin_id or user.caregiver_deleted_at is not None:
+            raise HttpError(404, 'User not found')
+    else:
+        require_permission(request, 'admin_users_edit')
+    step_up.require_step_up(request)
     UserMFA.objects.filter(user=user).delete()
     return 204, None
 
@@ -687,97 +666,18 @@ def _staff_local_auth(tenant, user: User, password: str) -> TokenResponse:
     return _issue_tokens(user, tenant.pk)
 
 
-def _tpms_caregiver_auth(request, tenant, email: str, payload: dict) -> TokenResponse:
-    """Provision/refresh a caregiver DCM session bound to exactly one client.
-
-    No sibling-list/sibling-login step (deliberate — see
-    normalize_client_portal_payload's docstring): the base login payload's
-    user.id already identifies the one linked patient.
-    """
-    try:
-        profile = normalize_client_portal_payload(email, payload)
-    except TpmsAuthError:
+def _caregiver_local_auth(request, tenant, user, password):
+    if not user.check_password(password):
         raise HttpError(401, 'Invalid email or password')
-
-    # Client.objects is tenant-scoped by TenantManager under the request's
-    # tenant_context (set by TenantResolverMiddleware before this view runs),
-    # so this lookup can only ever match a client in the login hostname's org.
-    clients = list(Client.objects.filter(external_id=str(profile.external_client_id)).order_by('id'))
-    if not clients:
-        raise HttpError(403, 'Your portal account is not set up in DCM yet. Please contact your provider.')
-    if len({c.external_admin_id for c in clients}) > 1:
-        logger.error(
-            'Ambiguous portal client external_id=%s resolved to multiple practices in org=%s',
-            profile.external_client_id, tenant.pk,
-        )
-        raise HttpError(403, 'Invalid email or password')
-    client = clients[0]
-
-    # Practice binding — the caregiver analogue of the staff tenant check
-    # above, using the Client row's own practice rather than a profile
-    # field (a client-portal payload carries no practice id of its own).
-    # Never guess a practice for a caregiver the way the staff path's
-    # single-practice fallback does — always require an explicit match.
-    if client.external_admin_id is None:
+    if user.organization_id != tenant.pk:
         raise HttpError(401, 'Invalid email or password')
-    facility = tenant.tpms_admin_ids.filter(admin_id=client.external_admin_id).first()
-    if facility is None:
-        raise HttpError(401, 'Invalid email or password')
-    if not facility.is_active:
+    if not user.is_active or not user_organization_is_active(user, tenant):
+        raise HttpError(403, 'Account or organization is inactive')
+    if not user_facility_is_active(user, tenant.pk):
         raise HttpError(403, INACTIVE_FACILITY_MESSAGE)
-
-    provision_email = profile.email or email
-
-    existing_row = User.objects.filter(email__iexact=provision_email).first()
-    if existing_row and existing_row.role != User.Role.CAREGIVER:
-        logger.error('Portal login email collides with a non-caregiver user id=%s', existing_row.id)
-        raise HttpError(409, 'This email is already registered as a staff account.')
-
-    with transaction.atomic():
-        user, created = User.objects.get_or_create(
-            email=provision_email,
-            defaults={
-                'first_name': profile.first_name,
-                'last_name': profile.last_name,
-                'role': User.Role.CAREGIVER,
-                'is_active': True,
-                'external_client_id': profile.external_client_id,
-                'external_admin_id': client.external_admin_id,
-                'external_employee_id': None,
-                'organization': tenant,
-            },
-        )
-        if created:
-            user.set_unusable_password()
-            user.save(update_fields=['password'])
-        else:
-            update_fields = []
-            if profile.first_name and user.first_name != profile.first_name:
-                user.first_name = profile.first_name
-                update_fields.append('first_name')
-            if profile.last_name and user.last_name != profile.last_name:
-                user.last_name = profile.last_name
-                update_fields.append('last_name')
-            # Re-link rather than silently keep a stale pointer if the
-            # portal account now maps to a different patient/practice.
-            if user.external_client_id != profile.external_client_id:
-                user.external_client_id = profile.external_client_id
-                update_fields.append('external_client_id')
-            if user.external_admin_id != client.external_admin_id:
-                user.external_admin_id = client.external_admin_id
-                update_fields.append('external_admin_id')
-            if user.organization_id != tenant.pk:
-                user.organization = tenant
-                update_fields.append('organization')
-            if not user.is_active:
-                user.is_active = True
-                update_fields.append('is_active')
-            if update_fields:
-                user.save(update_fields=update_fields)
-
-    if profile.access_token:
-        store_tpms_access_token(user.id, profile.access_token)
-
+    from apps.caregiver_portal.api import _scope
+    from types import SimpleNamespace
+    _scope(SimpleNamespace(user=user, tenant=tenant))
     return _issue_tokens(user, tenant.pk)
 
 
@@ -894,9 +794,10 @@ def me(request):
         # Caregiver access is identity-scoped, not permission-key-scoped —
         # no RolePermission lookup, just the linked client's display info.
         user.permissions = {}
-        client = Client.objects.filter(external_id=str(user.external_client_id)).first()
+        from apps.caregiver_portal.api import _scope
+        _, client = _scope(request)
         user.caregiver_client = (
-            {'external_id': user.external_client_id, 'full_name': client.full_name} if client else None
+            {'external_id': user.external_client_id or client.pk, 'full_name': client.full_name} if client else None
         )
         return user
     org = resolve_permission_organization(request)
@@ -1309,7 +1210,7 @@ def _list_native_staffs(request, include_inactive: bool) -> list[StaffSchema]:
     bound to this admin's Organization instead of TPMS employees."""
     if request.user.organization_id is None:
         return []
-    qs = User.objects.filter(organization_id=request.user.organization_id).select_related('mfa')
+    qs = User.objects.filter(organization_id=request.user.organization_id).exclude(role=User.Role.CAREGIVER).select_related('mfa')
     if not include_inactive:
         qs = qs.filter(is_active=True)
     users = list(qs.order_by('last_name', 'first_name'))
@@ -1343,14 +1244,22 @@ def generate_password_set_link(request, user_id: int, data: PasswordSetLinkGener
     """Admin-generated one-time link so a synced provider can set their DCM
     login password, instead of relying on TherapyPMS's /ios/login. See
     PasswordSetLink for why generating a new link expires any prior one."""
-    require_permission(request, 'admin_users_edit')
-    step_up.require_step_up(request)
     try:
         user = User.objects.get(_same_practice_q(request.user), id=user_id)
     except User.DoesNotExist:
         raise HttpError(404, 'User not found')
     if user.role == User.Role.CAREGIVER:
-        raise HttpError(400, 'Caregiver accounts sign in through the client portal, not this flow.')
+        require_permission(request, 'caregivers_view')
+        require_permission(request, 'caregivers_edit')
+        if user.caregiver_deleted_at is not None:
+            raise HttpError(404, 'User not found')
+        if user.external_admin_id != request.user.external_admin_id:
+            raise HttpError(404, 'User not found')
+    else:
+        require_permission(request, 'admin_users_edit')
+    if user.organization_id != request.tenant.pk:
+        raise HttpError(404, 'User not found')
+    step_up.require_step_up(request)
     if data.expires_at <= timezone.now():
         raise HttpError(400, 'Expiration must be in the future')
 
@@ -1393,6 +1302,12 @@ def submit_password_set_link(request, data: PasswordSetLinkSubmitRequest):
             raise HttpError(404, 'This link is invalid or has expired')
 
         user = link.user
+        if user.organization_id != tenant.pk or not user.is_active:
+            raise HttpError(404, 'This link is invalid or has expired')
+        if user.is_caregiver:
+            from apps.caregiver_portal.api import _scope
+            from types import SimpleNamespace
+            _scope(SimpleNamespace(user=user, tenant=tenant))
         user.set_password(data.password)
         user.save(update_fields=['password'])
         link.used_at = timezone.now()
@@ -1418,14 +1333,16 @@ def request_password_reset(request, data: ForgotPasswordRequest):
     """Public, self-service counterpart to generate_password_set_link above
     — the "forgot password" link on the login page. Always returns the same
     generic message regardless of whether the email matches an account, so
-    this can't be used to enumerate registered emails. Caregiver/client-
-    portal accounts are excluded, same as login() above — they authenticate
-    through TherapyPMS, not a DCM password."""
+    this can't be used to enumerate registered emails. Staff and caregiver
+    accounts both use local passwords."""
     generic = ForgotPasswordResponse(
         detail='If an account exists for that email, a password reset link has been sent.'
     )
 
-    user = User.objects.filter(email__iexact=data.email, is_active=True).exclude(role=User.Role.CAREGIVER).first()
+    tenant = getattr(request, 'tenant', None)
+    if tenant is None:
+        return generic
+    user = User.objects.filter(email__iexact=data.email, is_active=True, organization=tenant).first()
     if user is None:
         return generic
 
@@ -1471,6 +1388,12 @@ def confirm_password_reset(request, data: PasswordResetConfirmRequest):
             raise HttpError(404, 'This link is invalid or has expired')
 
         user = link.user
+        if user.organization_id != tenant.pk or not user.is_active:
+            raise HttpError(404, 'This link is invalid or has expired')
+        if user.is_caregiver:
+            from apps.caregiver_portal.api import _scope
+            from types import SimpleNamespace
+            _scope(SimpleNamespace(user=user, tenant=tenant))
         user.set_password(data.password)
         user.save(update_fields=['password'])
         link.used_at = timezone.now()
@@ -1510,7 +1433,7 @@ def create_user(request, data: UserCreateRequest):
     require_permission(request, 'admin_users_edit')
     step_up.require_step_up(request)
     if data.role == User.Role.CAREGIVER:
-        return 400, ErrorResponse(detail='Caregiver accounts are provisioned by portal login only')
+        return 400, ErrorResponse(detail="Create caregiver accounts from Admin → Caregivers")
     _assert_can_assign_role(request, data.role)
     if User.objects.filter(email=data.email).exists():
         return 400, ErrorResponse(detail='A user with this email already exists')
@@ -1529,20 +1452,33 @@ def create_user(request, data: UserCreateRequest):
 @router.patch('/users/{user_id}', response=UserSchema, auth=jwt_auth)
 @audit_security('auth.account_update')
 def update_user(request, user_id: int, data: UserUpdateRequest):
-    require_permission(request, 'admin_users_edit')
-    if any(getattr(data, field) is not None for field in ('role', 'is_active', 'mfa_required')):
-        step_up.require_step_up(request)
     try:
         user = User.objects.get(_same_practice_q(request.user), id=user_id)
     except User.DoesNotExist:
         raise HttpError(404, 'User not found')
-    if user.role == User.Role.CAREGIVER or data.role == User.Role.CAREGIVER:
-        raise HttpError(400, 'Caregiver accounts are provisioned and managed by portal login only')
+    if user.role == User.Role.CAREGIVER:
+        require_permission(request, 'caregivers_view')
+        require_permission(request, 'caregivers_edit')
+        if user.caregiver_deleted_at is not None:
+            raise HttpError(404, 'User not found')
+        if user.external_admin_id != request.user.external_admin_id:
+            raise HttpError(404, 'User not found')
+    else:
+        require_permission(request, 'admin_users_edit')
+    if user.role == User.Role.CAREGIVER and user.organization_id != request.tenant.pk:
+        raise HttpError(404, 'User not found')
+    if any(getattr(data, field) is not None for field in ('role', 'is_active', 'mfa_required')):
+        step_up.require_step_up(request)
+    if data.role == User.Role.CAREGIVER or (user.role == User.Role.CAREGIVER and data.role not in (None, User.Role.CAREGIVER)):
+        raise HttpError(400, 'Caregiver roles cannot be changed')
     if data.role is not None:
         _assert_can_assign_role(request, data.role)
     for field, value in data.dict(exclude_none=True).items():
         setattr(user, field, value)
-    user.save()
+    if user.role == User.Role.CAREGIVER:
+        user.save(update_fields=[*data.dict(exclude_none=True), 'updated_at'])
+    else:
+        user.save()
     return user
 
 
