@@ -44,11 +44,14 @@ Status: Draft
 **Improvements**
 - Caregivers sign in with a Progressly password and can use Forgot password, without depending on TherapyPMS login.
 - The caregiver schedule uses appointments stored in Progressly.
+- The family schedule groups appointments by day, adds Today/7-day/30-day date shortcuts and status filters, and shows clearer provider, time and session actions. The layout uses the available screen width with a slimmer sidebar, compact filters and a smaller empty state that offers earlier appointments. Progress, Notes, note details, session viewing and Home Practice also use the full available content width with consistent responsive padding.
+- The family portal now follows the staff app design, with a collapsible desktop sidebar, mobile navigation drawer, matching light/dark styling and consistent page spacing. Navigation remains limited to the linked client’s Schedule, Progress, Notes and Home Practice.
+- Caregiver profiles include optional relationship, phone number, preferred contact method and preferred language. The caregiver list also shows last login and account creation date.
 - Changing a caregiver’s email or client signs out existing sessions and expires previous password links. Earlier practice assignments and reports stay with their original client.
 - Caregiver management follows the existing admin page design, with a table, status badges, pagination and dialogs for account creation and password links.
 
 <!-- developer-fix -->
-Apply accounts migrations 0026 and 0027 to the shared schema before serving this change. Existing caregiver accounts need a local password setup/reset. Local client links remain organization- and facility-scoped; legacy external links are retained.
+Apply accounts migrations 0026–0028 to the shared schema before serving this change. Existing caregiver accounts need a local password setup/reset. Local client links remain organization- and facility-scoped; legacy external links are retained.
 <!-- /developer-fix -->
 
 ## caregiver-home-practice-review | 2026-12-02 | Caregiver home practice and clinician review
