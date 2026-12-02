@@ -34,6 +34,21 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## 2026-12-02-local-caregiver-accounts | 2026-12-02 | Local caregiver accounts
+Version: v2.53.0
+Status: Draft
+
+**New Features**
+- Administrators can create a caregiver account for a client from Caregiver Practice and send a password setup invitation.
+
+**Improvements**
+- Caregivers sign in with a Progressly password and can use Forgot password, without depending on TherapyPMS login.
+- The caregiver schedule uses appointments stored in Progressly.
+
+<!-- developer-fix -->
+Apply accounts migration 0026 to the shared schema before serving this change. Existing caregiver accounts need a local password setup/reset. Local client links remain organization- and facility-scoped; legacy external links are retained.
+<!-- /developer-fix -->
+
 ## caregiver-home-practice-review | 2026-12-02 | Caregiver home practice and clinician review
 Version: v2.52.0
 Status: Draft

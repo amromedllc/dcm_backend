@@ -16,7 +16,7 @@ from apps.programs.models import Program, Target
 from shared.tenancy import current_org_id
 from .api import _scope
 from .models import PracticeAssignment, PracticeSubmission, PracticeReview
-from .practice_schemas import AssignmentInput, ArchiveInput, SubmissionInput, ReviewInput
+from .practice_schemas import AssignmentInput, ArchiveInput, SubmissionInput, ReviewInput, CaregiverCreateInput
 
 staff_router = Router(auth=jwt_auth)
 portal_router = Router(auth=caregiver_auth)
@@ -54,11 +54,51 @@ def _client(request, client_id, manage=False):
 
 
 def _caregivers(client):
-    # Shared users require BOTH tenant and exact facility membership, not just a patient number.
-    if not client.external_id or not client.external_id.isdigit():
-        return User.objects.none()
-    return User.objects.filter(organization_id=current_org_id(), external_admin_id=client.external_admin_id,
-                               external_client_id=int(client.external_id), role='caregiver', is_active=True)
+    links = Q(caregiver_client_id=client.pk)
+    if client.external_id and client.external_id.isdigit():
+        links |= Q(caregiver_client_id__isnull=True, external_client_id=int(client.external_id))
+    return User.objects.filter(links, organization_id=current_org_id(),
+        external_admin_id=client.external_admin_id, role='caregiver', is_active=True)
+
+
+@staff_router.post('/clients/{client_id}/caregivers')
+def create_caregiver(request, client_id: int, data: CaregiverCreateInput):
+    from datetime import timedelta
+    from django.conf import settings
+    from django.db import IntegrityError
+    from apps.accounts import step_up
+    from apps.accounts.models import PasswordSetLink
+    from apps.notifications.service import send_password_set_invite
+
+    if request.user.role != User.Role.ADMIN:
+        raise HttpError(403, 'Administrator required')
+    require_permission(request, 'admin_users_edit')
+    step_up.require_step_up(request)
+    client = _client(request, client_id)
+    if request.user.organization_id != client.organization_id:
+        raise HttpError(403, 'Access denied')
+    if request.user.external_admin_id is not None and request.user.external_admin_id != client.external_admin_id:
+        raise HttpError(403, 'Access denied')
+    if client.external_admin_id is not None and not request.tenant.tpms_admin_ids.filter(
+            admin_id=client.external_admin_id, is_active=True).exists():
+        raise HttpError(403, 'Access denied')
+    if User.objects.filter(email__iexact=data.email).exists():
+        raise HttpError(409, 'An account with this email already exists')
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(email=data.email.lower(), password=None,
+                first_name=data.first_name, last_name=data.last_name, role=User.Role.CAREGIVER,
+                organization_id=client.organization_id, caregiver_client_id=client.pk,
+                external_admin_id=client.external_admin_id,
+                external_client_id=int(client.external_id) if client.external_id and client.external_id.isdigit() else None)
+            link, token = PasswordSetLink.generate(user, created_by=request.user,
+                expires_at=timezone.now() + timedelta(days=2))
+            url = f"{settings.FRONTEND_BASE_URL.rstrip('/')}/set-password?token={token}"
+            _audit(request, user, 'caregiver_created')
+    except IntegrityError:
+        raise HttpError(409, 'An account with this email already exists')
+    send_password_set_invite(user.email, user.first_name, url, link.expires_at)
+    return dict(id=user.pk, name=user.full_name, url=url)
 
 
 def _portal_client(request):

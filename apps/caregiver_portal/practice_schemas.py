@@ -2,7 +2,7 @@ from datetime import date
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
+from pydantic import EmailStr, Field, StrictBool, StrictInt, field_validator, model_validator
 
 
 class AssignmentInput(Schema):
@@ -55,3 +55,16 @@ class SubmissionInput(Schema):
 
 class ReviewInput(Schema):
     feedback: str = Field(default='', max_length=5000)
+
+
+class CaregiverCreateInput(Schema):
+    email: EmailStr
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+
+    @field_validator('first_name', 'last_name')
+    @classmethod
+    def nonblank_name(cls, value):
+        if not value.strip():
+            raise ValueError('Enter a name')
+        return value.strip()

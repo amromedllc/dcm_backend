@@ -5,12 +5,6 @@ from ninja.errors import HttpError
 from apps.accounts.auth import caregiver_auth
 from apps.analytics.services import get_client_progress_report
 from apps.clients.models import Client
-from apps.integrations.tpms_auth_client import (
-    TpmsAuthError,
-    list_client_portal_appointments,
-    get_tpms_access_token,
-    clear_tpms_access_token,
-)
 from apps.notes.models import LessonNote
 from apps.sessions.models import SessionRun, TrialEvent, BehaviorEvent
 from apps.sessions.schemas import SessionRunSchema, TrialEventSchema, BehaviorEventSchema
@@ -29,20 +23,30 @@ _MAX_REPORT_RANGE_DAYS = 366
 def _scope(request) -> tuple[int, Client]:
     """The one client this caregiver may ever see. Raises rather than
     returning a nullable value a caller might forget to check."""
-    external_client_id = request.user.external_client_id
-    if external_client_id is None:
-        raise HttpError(403, 'Portal account is not linked to a client')
-    client = Client.objects.filter(external_id=str(external_client_id)).order_by('id').first()
-    if client is None:
-        raise HttpError(403, 'Your portal account is not set up in DCM yet. Please contact your provider.')
+    user = request.user
     tenant = getattr(request, 'tenant', None)
-    if (
-        tenant is None
-        or client.external_admin_id is None
-        or not tenant.tpms_admin_ids.filter(admin_id=client.external_admin_id).exists()
-    ):
+    if tenant is None or not tenant.is_active or user.organization_id != tenant.pk or not user.is_caregiver:
         raise HttpError(403, 'Access denied')
-    return external_client_id, client
+    if user.caregiver_client_id is not None:
+        client = Client.objects.filter(pk=user.caregiver_client_id).first()
+    else:
+        matches = list(Client.objects.filter(external_id=str(user.external_client_id),
+                                            external_admin_id=user.external_admin_id)[:2])
+        client = matches[0] if len(matches) == 1 else None
+    if client is None or client.organization_id != tenant.pk:
+        raise HttpError(403, 'Portal account is not linked to an available client')
+    if client.external_admin_id != user.external_admin_id:
+        raise HttpError(403, 'Access denied')
+    if client.external_admin_id is not None and not tenant.tpms_admin_ids.filter(
+            admin_id=client.external_admin_id, is_active=True).exists():
+        raise HttpError(403, 'Access denied')
+    identifier = int(client.external_id) if client.external_id and client.external_id.isdigit() else client.pk
+    if Client.objects.filter(external_id__in={str(identifier), str(client.pk)}).exclude(pk=client.pk).exists():
+        raise HttpError(403, 'Client identifier is ambiguous; contact your administrator')
+    other = Client.objects.filter(pk=identifier).exclude(pk=client.pk).first()
+    if other is not None and (not other.external_id or not other.external_id.isdigit()):
+        raise HttpError(403, 'Client identifier is ambiguous; contact your administrator')
+    return identifier, client
 
 
 def _split_hours(raw: str) -> tuple[str | None, str | None]:
@@ -83,32 +87,20 @@ def _project_appointment(row: dict) -> dict:
 
 @router.get('/schedule', response=list[CaregiverAppointmentSchema])
 def portal_schedule(request, start_date: date | None = None, end_date: date | None = None):
-    """Live proxy to TPMS /client-portal/appointment for this caregiver's own client."""
-    _scope(request)
-
+    """Read the linked client's locally stored appointments."""
+    identifier, client = _scope(request)
     frm = start_date or date.today()
     to = end_date or (frm + timedelta(days=_DEFAULT_SCHEDULE_DAYS))
     if frm > to:
         raise HttpError(400, 'start_date must be before end_date')
-
-    token = get_tpms_access_token(request.user.id)
-    if not token:
-        raise HttpError(401, 'TherapyPMS session expired. Please log in again.')
-
-    try:
-        rows = list_client_portal_appointments(
-            token,
-            start_date=frm.strftime('%m/%d/%Y'),
-            end_date=to.strftime('%m/%d/%Y'),
-        )
-    except TpmsAuthError as exc:
-        status = getattr(exc, 'status_code', None)
-        if status in (401, 403):
-            clear_tpms_access_token(request.user.id)
-            raise HttpError(401, 'TherapyPMS session expired. Please log in again.') from exc
-        raise HttpError(502, str(exc) or 'Failed to load appointments from TherapyPMS') from exc
-
-    return [_project_appointment(row) for row in rows]
+    from apps.sessions.models import Appointment
+    rows = Appointment.objects.filter(external_client_id=identifier,
+        external_admin_id=client.external_admin_id, start_time__date__gte=frm,
+        start_time__date__lte=to).select_related('staff').order_by('start_time')
+    return [dict(id=row.external_id or str(row.pk), date=row.start_time.date().isoformat(),
+        start_time=row.start_time.strftime('%H:%M'), end_time=row.end_time.strftime('%H:%M'),
+        provider_name=row.staff.full_name if row.staff else None, status=row.status,
+        service_type=row.service_type) for row in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +120,6 @@ def _get_caregiver_session_or_404(request, session_id: int) -> SessionRun:
 @router.get('/sessions/resolve', response=CaregiverSessionRefSchema)
 def resolve_session_for_appointment(request, appointment_id: str, appointment_date: date | None = None):
     external_client_id, _ = _scope(request)
-    print("Resolving session for appointment_id:", appointment_id, "and appointment_date:", appointment_date)
 
     session = None
     try:
@@ -189,7 +180,7 @@ def portal_progress(request, date_from: date | None = None, date_to: date | None
     """This caregiver's own client's progress report — reuses the same
     service function the staff-facing report page calls, unscoped by any
     permission key (identity scoping via _scope() is the only gate)."""
-    external_client_id, _ = _scope(request)
+    _, client = _scope(request)
 
     to = date_to or date.today()
     frm = date_from or (to - timedelta(days=90))
@@ -198,7 +189,7 @@ def portal_progress(request, date_from: date | None = None, date_to: date | None
     if frm > to:
         raise HttpError(400, 'date_from must be before date_to')
 
-    return get_client_progress_report(external_client_id, frm, to)
+    return get_client_progress_report(client.pk, frm, to)
 
 
 @router.get('/notes', response=list[CaregiverNoteListItem])

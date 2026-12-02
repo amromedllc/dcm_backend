@@ -255,7 +255,7 @@ class CaregiverJWTAuth(_BaseJWTAuth):
 
     def authenticate(self, request, token: str) -> User | None:
         user = super().authenticate(request, token)
-        if user is None or user.external_client_id is None:
+        if user is None or not user.is_caregiver:
             return None
         return user
 

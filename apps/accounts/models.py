@@ -55,6 +55,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     # External system employee pk — set at login for staff/supervisor, null for admin-only logins
     external_employee_id = models.IntegerField(null=True, blank=True, db_index=True)
     external_client_id = models.BigIntegerField(null=True, blank=True, db_index=True)
+    # Local client key in the user organization schema; no FK across shared/tenant schemas.
+    caregiver_client_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
     # Set for native users and TPMS-linked users after login. Privileges
     # (RolePermission) are keyed by this Organization. JWT is still bound to
     # the tenant resolved at login (see accounts.auth.token_tenant_mismatch).
@@ -88,8 +90,8 @@ class User(AbstractBaseUser, PermissionsMixin):
             models.CheckConstraint(
                 name='caregiver_has_client_link',
                 check=(
-                    models.Q(role='caregiver', external_client_id__isnull=False)
-                    | (~models.Q(role='caregiver') & models.Q(external_client_id__isnull=True))
+                    (models.Q(role='caregiver') & (models.Q(external_client_id__isnull=False) | models.Q(caregiver_client_id__isnull=False)))
+                    | (~models.Q(role='caregiver') & models.Q(external_client_id__isnull=True, caregiver_client_id__isnull=True))
                 ),
             ),
         ]
@@ -105,7 +107,7 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     @property
     def is_caregiver(self) -> bool:
-        return self.role == self.Role.CAREGIVER and self.external_client_id is not None
+        return self.role == self.Role.CAREGIVER and (self.caregiver_client_id is not None or self.external_client_id is not None)
 
     @property
     def has_pin(self) -> bool:
