@@ -34,6 +34,15 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## clinical-attention-organization-analytics | 2026-12-01 | Clinical attention in organization analytics
+Version: v2.51.0
+Status: Draft
+
+**New Features**
+- **Needs attention** in Reporting → Organization Analytics lists submitted sessions and notes waiting at least three days for review, with links to existing screens.
+- Flags active skill-acquisition discrete-trial targets available in submitted or approved sessions during the last seven days with no saved trials in sessions started in that window. Signals use session snapshots and the viewer's authorized client scope; they do not score missing data as failure or change clinical status.
+- Filter by overdue reviews or missing target data. Findings are current regardless of the report date range; each list shows up to 20 items with total counts. Refresh after offline data syncs to update findings.
+
 ## expanded-superadmin-log-categories | 2026-12-01 | Expanded superadmin log categories
 Version: v2.51.0
 Status: Draft
