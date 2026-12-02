@@ -34,6 +34,18 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## bulk-edit-clients | 2026-12-02 | Bulk edit clients from the Clients page
+Version: v2.54.0
+Status: Draft
+
+**New Features**
+- Select several clients on the **Clients** page, either one at a time or with a header checkbox for everyone on the page, and change their status for all of them at once.
+- A selection bar at the bottom shows how many clients are selected and opens **Bulk Edit**.
+- Bulk Edit previews each client's current → new status before you apply. If some clients can't be updated, you'll see which ones; they stay selected so you can retry.
+
+**Improvements**
+- Bulk edit is available to anyone with the Clients edit privilege. Select-all covers only the clients currently shown on the page, and the change can't be undone once applied.
+
 ## caregiver-notification-inbox | 2026-12-02 | Caregiver notification inbox
 Version: v2.53.0
 Status: Draft

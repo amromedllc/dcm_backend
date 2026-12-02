@@ -84,6 +84,16 @@ class ClientUpdateRequest(Schema):
     internal_notes: str | None = None
 
 
+class BulkUpdateClientsRequest(Schema):
+    client_ids: list[int]
+    status: Client.Status | None = None
+
+
+class BulkUpdateClientsResult(Schema):
+    updated_ids: list[int]
+    failed_ids: list[int]
+
+
 class TelehealthConnectRequest(Schema):
     telehealth_link: NonEmptyStr
 
