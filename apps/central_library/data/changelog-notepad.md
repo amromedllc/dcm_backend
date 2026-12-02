@@ -34,6 +34,23 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## caregiver-home-practice-review | 2026-12-02 | Caregiver home practice and clinician review
+Version: v2.52.0
+Status: Draft
+
+**New Features**
+- **Caregiver Practice** on a client's page lets authorized supervisors and administrators assign home activities to a linked caregiver, with instructions, a due date and optional program/target links.
+- Caregivers use **Family Portal → Home Practice** to report attempts and successful responses, add notes, or explain why they could not practice. Clinicians can filter reports awaiting review and send feedback.
+- Revisions preserve earlier instructions and reports; archiving stops new reports while retaining history. Caregiver observations remain separate from clinical session data and never automatically change mastery. Missing reports are not scored as failures.
+- Initial release supports online web use with existing linked caregiver accounts; video uploads, offline reporting and automatic reminders are not included.
+
+## login-dark-mode-text-visibility | 2026-12-02 | Login text visibility in dark mode
+Version: v2.51.1
+Status: Draft
+
+**Fixed Issues**
+- Email and password fields now use theme-aware text colors so entered text and password dots remain readable in dark mode.
+
 ## clinical-attention-organization-analytics | 2026-12-01 | Clinical attention in organization analytics
 Version: v2.51.0
 Status: Draft

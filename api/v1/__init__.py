@@ -17,6 +17,7 @@ from apps.sessions.supervision_api import router as supervision_router
 from apps.notes.api import router as notes_router
 from apps.behavior_plans.api import router as behavior_plans_router
 from apps.caregiver_portal.api import router as caregiver_portal_router
+from apps.caregiver_portal.practice_api import staff_router as practice_staff_router, portal_router as practice_portal_router
 from apps.analytics.api import router as analytics_router
 from apps.exports.api import router as exports_router
 from apps.notifications.api import router as notifications_router
@@ -86,6 +87,8 @@ api.add_router('/', sessions_router, tags=['Sessions'])
 api.add_router('/', notes_router, tags=['Notes'])
 api.add_router('/', behavior_plans_router, tags=['Behavior Plans'])
 api.add_router('/portal', caregiver_portal_router, tags=['Caregiver Portal'])
+api.add_router('/home-practice', practice_staff_router, tags=['Home Practice'])
+api.add_router('/portal/home-practice', practice_portal_router, tags=['Caregiver Home Practice'])
 api.add_router('/', analytics_router, tags=['Analytics'])
 api.add_router('/', exports_router, tags=['Exports'])
 api.add_router('/', notifications_router, tags=['Notifications'])
