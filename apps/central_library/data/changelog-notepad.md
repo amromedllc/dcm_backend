@@ -34,6 +34,19 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## caregiver-notification-inbox | 2026-12-02 | Caregiver notification inbox
+Version: v2.53.0
+Status: Draft
+
+**New Features**
+- **Family Portal → Notifications** brings home-practice assignments, revised activities and clinician review updates into a dedicated inbox with an unread badge.
+- Caregivers can open the related schedule or home-practice page, mark individual updates as read, mark all as read and filter unread updates.
+- In-app appointment reminders appear when a scheduled appointment starts within 30 minutes. Duplicate task runs do not repeat the same reminder; rescheduled appointments can receive a new reminder.
+
+<!-- developer-fix -->
+Apply caregiver_portal migration 0002 to all existing tenant schemas before serving this change, then restart the API and Celery worker. Appointment reminders use the existing five-minute Celery Beat task and require both worker and Beat to be running. These events are in-app only; existing staff/email notification settings and delivery remain separate. Inbox reads and writes require the active caregiver's current client and recipient binding. Reassignment hides old-client updates. No clinical narrative or feedback text is copied into notification bodies.
+<!-- /developer-fix -->
+
 ## 2026-12-02-local-caregiver-accounts | 2026-12-02 | Local caregiver accounts
 Version: v2.53.0
 Status: Draft

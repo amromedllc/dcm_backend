@@ -327,6 +327,8 @@ def _publish(request, client, data, previous=None):
         program_name=program.name if program else '', target_name=target.name if target else '',
         title=data.title, instructions=data.instructions, due_date=data.due_date,
         previous=previous, version=previous.version + 1 if previous else 1, created_by=request.user)
+    from .notifications import notify_practice
+    notify_practice(row)
     _audit(request, row, 'published')
     return _assignment_output(_assignments(client).get(pk=row.pk), request.user)
 
@@ -400,6 +402,8 @@ def review(request, submission_id: int, data: ReviewInput):
             return dict(id=existing.pk)
         raise HttpError(409, 'This report has already been reviewed; refresh to see the feedback')
     result = PracticeReview.objects.create(submission=row, feedback=data.feedback.strip(), created_by=request.user)
+    from .notifications import notify_practice
+    notify_practice(row.assignment, review=result)
     _audit(request, result, 'reviewed')
     return dict(id=result.pk)
 

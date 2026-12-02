@@ -44,5 +44,7 @@ def send_upcoming_appointment_reminders() -> None:
                         appointment.id,
                         organization.id,
                     )
+            from apps.caregiver_portal.notifications import create_appointment_reminders
+            create_appointment_reminders()
             from .appointment_reminders import send_organization_email_reminders
             send_organization_email_reminders()

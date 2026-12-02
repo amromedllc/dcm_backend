@@ -64,3 +64,31 @@ class PracticeReview(TenantAwareModel):
 
     def _derive_organization_id(self):
         return self.submission.organization_id
+
+
+class CaregiverNotification(TenantAwareModel):
+    class EventType(models.TextChoices):
+        PRACTICE_ASSIGNED = 'practice_assigned', 'Home practice assigned'
+        PRACTICE_REVISED = 'practice_revised', 'Home practice revised'
+        PRACTICE_REVIEWED = 'practice_reviewed', 'Practice report reviewed'
+        APPOINTMENT_REMINDER = 'appointment_reminder', 'Appointment reminder'
+
+    client = models.ForeignKey('clients.Client', on_delete=models.PROTECT)
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                  db_constraint=False, related_name='caregiver_notifications')
+    event_type = models.CharField(max_length=32, choices=EventType.choices)
+    event_key = models.CharField(max_length=160)
+    title = models.CharField(max_length=200)
+    body = models.CharField(max_length=500, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    _org_scoped_fk_fields = ('client', 'recipient')
+
+    def _derive_organization_id(self):
+        return self.client.organization_id
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(fields=['organization', 'recipient', 'event_key'],
+                       name='caregiver_notification_event_unique')]
+        indexes = [models.Index(fields=['organization', 'recipient', 'client', 'read_at'],
+                    name='caregiver_inbox_scope_idx')]
