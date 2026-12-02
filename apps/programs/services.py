@@ -173,6 +173,75 @@ def evaluate_session_fading(session_run) -> list[Target]:
     return faded
 
 
+def _pass_stats_core(
+    *,
+    measurement_type: str,
+    sub_items: list[dict],
+    trial_rows: list[tuple],
+    max_score: int | None,
+) -> tuple[int, int]:
+    """Pure (DB-free) core of the pass/correct counting used by `_pass_stats`
+    and by the simulator (`simulate_session`). `trial_rows` is a list of
+    `(response_score, trial_number, sub_item_key, value_seconds)` tuples —
+    the same shape `_pass_stats` pulls out of a TrialEvent queryset — so this
+    function has no knowledge of the ORM and can be called with synthetic
+    (unsaved) trial data as well as real ones.
+
+    `max_score` is the already-resolved independent/success score (or None
+    to use the plain `response_score > 0` rule) — callers decide whether
+    `require_independent` applies, this function just applies the cutoff.
+    """
+    if not sub_items:
+        total = len(trial_rows)
+        if max_score is not None:
+            correct = sum(1 for score, *_ in trial_rows if (score or 0) >= max_score)
+        else:
+            correct = sum(1 for score, *_ in trial_rows if (score or 0) > 0)
+        return total, correct
+
+    if measurement_type == Target.MeasurementType.SHAPING:
+        terminal_key = sub_items[-1].get('key')
+        total = len(trial_rows)
+        correct = sum(1 for _, _, key, _ in trial_rows if key == terminal_key)
+        return total, correct
+
+    expected_keys = {item.get('key') for item in _scorable_sub_items(sub_items)}
+    duration_keys = {
+        item.get('key') for item in sub_items
+        if item.get('measurement_type') == 'duration'
+    }
+    scored_keys: dict[int, set] = {}
+    correct_keys: dict[int, set] = {}
+    for score, trial_number, key, value_seconds in trial_rows:
+        scored_keys.setdefault(trial_number, set()).add(key)
+        if key in duration_keys:
+            is_correct = value_seconds is not None
+        else:
+            is_correct = (score or 0) >= max_score if max_score is not None else (score or 0) > 0
+        if is_correct:
+            correct_keys.setdefault(trial_number, set()).add(key)
+
+    total = 0
+    correct = 0
+    for trial_number, keys in scored_keys.items():
+        if keys != expected_keys:
+            continue
+        total += 1
+        if correct_keys.get(trial_number) == expected_keys:
+            correct += 1
+    return total, correct
+
+
+def _meets_threshold(total: int, value: float | None, min_trials: int, threshold_pct: float, threshold_direction: str) -> bool | None:
+    """Pure core shared by the trial and behavior branches of
+    `_session_criteria_result` (and by the simulator): None means the
+    session did not collect the configured minimum amount of data (skipped,
+    not a failure); True/False is the pass/fail result once eligible."""
+    if value is None or total < min_trials:
+        return None
+    return value <= threshold_pct if threshold_direction == 'max' else value >= threshold_pct
+
+
 def _pass_stats(target: Target, trials_qs, *, require_independent: bool = False) -> tuple[int, int]:
     """
     Returns (total_passes, correct_passes) for one target's trials in one session.
@@ -207,49 +276,16 @@ def _pass_stats(target: Target, trials_qs, *, require_independent: bool = False)
         max_score = target.prompting_template.success_score()
 
     if not target.sub_items:
-        total = trials_qs.count()
-        correct = (
-            trials_qs.filter(response_score__gte=max_score).count() if max_score is not None
-            else trials_qs.filter(response_score__gt=0).count()
-        )
-        return total, correct
+        trial_rows = [(score, None, None, None) for score in trials_qs.values_list('response_score', flat=True)]
+    else:
+        trial_rows = list(trials_qs.values_list('response_score', 'trial_number', 'sub_item_key', 'value_seconds'))
 
-    if target.measurement_type == Target.MeasurementType.SHAPING:
-        terminal_key = target.sub_items[-1].get('key')
-        total = trials_qs.count()
-        correct = trials_qs.filter(sub_item_key=terminal_key).count()
-        return total, correct
-
-    expected_keys = {item.get('key') for item in _scorable_sub_items(target.sub_items)}
-    # A Duration step has no prompt hierarchy — it "passes" a chain iteration
-    # whenever an observation (value_seconds) was recorded for it, regardless
-    # of the parent's success score.
-    duration_keys = {
-        item.get('key') for item in target.sub_items
-        if item.get('measurement_type') == 'duration'
-    }
-    scored_keys: dict[int, set] = {}
-    correct_keys: dict[int, set] = {}
-    for score, trial_number, key, value_seconds in trials_qs.values_list(
-        'response_score', 'trial_number', 'sub_item_key', 'value_seconds',
-    ):
-        scored_keys.setdefault(trial_number, set()).add(key)
-        if key in duration_keys:
-            is_correct = value_seconds is not None
-        else:
-            is_correct = score >= max_score if max_score is not None else score > 0
-        if is_correct:
-            correct_keys.setdefault(trial_number, set()).add(key)
-
-    total = 0
-    correct = 0
-    for trial_number, keys in scored_keys.items():
-        if keys != expected_keys:
-            continue
-        total += 1
-        if correct_keys.get(trial_number) == expected_keys:
-            correct += 1
-    return total, correct
+    return _pass_stats_core(
+        measurement_type=target.measurement_type,
+        sub_items=target.sub_items,
+        trial_rows=trial_rows,
+        max_score=max_score,
+    )
 
 
 def _limit_trials_if_configured(trials_qs, criteria: dict):
@@ -343,19 +379,15 @@ def _session_criteria_result(target: Target, session, phase_config: dict, criter
         'increase_avg_duration', 'reduce_avg_duration',
     }:
         total, value = _behavior_metric_value(target, session, criteria)
-        if value is None or total < min_trials:
-            return None
-        return value <= threshold if threshold_direction == 'max' else value >= threshold
+        return _meets_threshold(total, value, min_trials, threshold, threshold_direction)
 
     from apps.sessions.models import TrialEvent
 
     trials = TrialEvent.objects.filter(session_run=session, target_id=target.id)
     trials = _limit_trials_if_configured(trials, criteria)
     total, correct = _pass_stats(target, trials, require_independent=True)
-    if total < min_trials:
-        return None
-    pct = correct / total * 100
-    return pct <= threshold if threshold_direction == 'max' else pct >= threshold
+    pct = (correct / total * 100) if total else None
+    return _meets_threshold(total, pct, min_trials, threshold, threshold_direction)
 
 
 def _session_meets_criteria(target: Target, session, phase_config: dict, criteria: dict) -> bool:
@@ -810,3 +842,391 @@ def _fade_if_criteria_met(target: Target, session_run_id: int) -> bool:
         pass
 
     return True
+
+
+# ---------------------------------------------------------------------------
+# Rule simulator — pure, DB-free evaluation shared with the dry-run endpoint.
+#
+# These functions never touch Target/TargetSubItem/TrialEvent/SessionRun rows
+# and never write audit records; they operate entirely on the plain dicts the
+# `/programs/simulate` endpoint receives (or synthesizes from inline draft
+# workflow_phases/prompting_levels in the template builder). They reuse the
+# same arithmetic (`_pass_stats_core`, `_meets_threshold`) that
+# `evaluate_session_mastery` / `evaluate_session_fading` use on real data, so
+# a simulated run and a real run of the same trial sequence agree exactly.
+# ---------------------------------------------------------------------------
+
+def simulate_session_metric(
+    *,
+    measurement_type: str,
+    sub_items: list[dict],
+    trials: list[dict] | None,
+    behavior_metric: dict | None,
+    only_first: int | None,
+    success_score: int | None,
+) -> dict:
+    """Computes one synthetic session's metric using the exact same math the
+    live code uses. Returns {'total': int, 'correct': int|None, 'value': float|None}.
+
+    `trials`: list of {trial_number, response_score, sub_item_key, value_seconds,
+    prompt_level_label} for discrete_trial/task_analysis/set_of_targets/shaping.
+    `behavior_metric`: {'sample_count': int, 'value': float} precomputed by the
+    caller for duration/rate targets (the simulator does not re-derive
+    durations/rates from raw timestamps — callers pass the metric they want
+    evaluated, e.g. "rate_per_minute": 4.5 across 3 observations).
+    """
+    if behavior_metric is not None:
+        return {
+            'total': int(behavior_metric.get('sample_count') or 0),
+            'correct': None,
+            'value': behavior_metric.get('value'),
+        }
+
+    rows = trials or []
+    if only_first:
+        trial_numbers = sorted({r.get('trial_number') for r in rows})[:only_first]
+        rows = [r for r in rows if r.get('trial_number') in trial_numbers]
+
+    trial_rows = [
+        (r.get('response_score'), r.get('trial_number'), r.get('sub_item_key'), r.get('value_seconds'))
+        for r in rows
+    ]
+    total, correct = _pass_stats_core(
+        measurement_type=measurement_type,
+        sub_items=sub_items or [],
+        trial_rows=trial_rows,
+        max_score=success_score,
+    )
+    value = (correct / total * 100) if total else None
+    return {'total': total, 'correct': correct, 'value': value}
+
+
+def simulate_mastery_sequence(
+    *,
+    workflow_phases: list[dict],
+    measurement_type: str,
+    sub_items: list[dict],
+    sub_item_progression: str,
+    mastery_mode: str,
+    initial_status: str,
+    session_metrics: list[dict],
+) -> list[dict]:
+    """Forward simulation of `_advance_if_criteria_met`'s phase-transition logic
+    across an ordered list of synthetic sessions.
+
+    `session_metrics[i]` is the dict `simulate_session_metric` returned for
+    session i, computed with `require_independent=True` semantics (callers
+    must pass `success_score` to `simulate_session_metric` for mastery, unlike
+    fading). Returns one trace entry per session: status before/after, whether
+    minimum_trials was met, streak progress, and an explanation.
+    """
+    status = initial_status
+    results: list[dict] = []
+    # Eligible (non-skipped) pass/fail results seen so far for the *current*
+    # phase, most-recent-last — mirrors `_recent_sessions_for_target`'s
+    # most-recent-first window but built forward as sessions arrive.
+    streak: list[bool] = []
+    sub_items_state = [dict(item) for item in (sub_items or [])]
+
+    def phase_config_for(phase: str) -> dict | None:
+        return next((p for p in workflow_phases if p.get('phase') == phase), None)
+
+    for idx, metric in enumerate(session_metrics):
+        entry = {
+            'session_index': idx,
+            'status_before': status,
+            'status_after': status,
+            'total': metric['total'],
+            'value': metric.get('value'),
+            'minimum_trials_met': None,
+            'streak_result': None,
+            'streak_progress': None,
+            'explanation': '',
+            'sub_items_after': [dict(i) for i in sub_items_state],
+        }
+
+        if mastery_mode != 'automatic':
+            entry['explanation'] = 'Mastery mode is manual — automatic transitions are disabled.'
+            results.append(entry)
+            continue
+
+        phase_config = phase_config_for(status)
+        if phase_config is None or 'criteria' not in phase_config:
+            entry['explanation'] = f'No workflow criteria configured for phase "{status}".'
+            results.append(entry)
+            continue
+
+        criteria = phase_config['criteria']
+        min_trials = criteria.get('minimum_trials', 5)
+        threshold_pct = criteria.get('threshold_pct', 80)
+        threshold_direction = str(criteria.get('threshold_direction') or 'min').lower()
+        n_consecutive = criteria.get('consecutive_sessions', 3)
+
+        result = _meets_threshold(metric['total'], metric.get('value'), min_trials, threshold_pct, threshold_direction)
+        entry['minimum_trials_met'] = result is not None
+
+        if result is None:
+            entry['explanation'] = (
+                f'Skipped: only {metric["total"]} trial(s) scored, below minimum_trials={min_trials}. '
+                'Does not count toward or against the streak.'
+            )
+            results.append(entry)
+            continue
+
+        streak.append(result)
+        entry['streak_result'] = result
+        tail = streak[-n_consecutive:]
+        entry['streak_progress'] = f'{len(tail)}/{n_consecutive}'
+
+        if len(streak) < n_consecutive:
+            entry['explanation'] = (
+                f'{"Met" if result else "Did not meet"} {threshold_pct}% threshold, '
+                f'but only {len(streak)} of {n_consecutive} required consecutive sessions evaluated so far.'
+            )
+            results.append(entry)
+            continue
+
+        mastered = all(tail)
+        if not mastered:
+            failure_status = phase_config.get('on_failure_status') or phase_config.get('on_regression')
+            if failure_status:
+                status = failure_status
+                streak = []
+                entry['explanation'] = (
+                    f'Did not hold {threshold_pct}% across the last {n_consecutive} sessions — '
+                    f'regressed to "{failure_status}".'
+                )
+            else:
+                entry['explanation'] = (
+                    f'Did not hold {threshold_pct}% across the last {n_consecutive} sessions — held in "{status}" '
+                    '(no on_failure_status/on_regression configured).'
+                )
+            entry['status_after'] = status
+            results.append(entry)
+            continue
+
+        # Criteria met for n_consecutive sessions — advance, honoring sub-item
+        # progression the same way `_advance_sub_items_if_needed` does.
+        advanced_sub_items = False
+        if sub_items_state and measurement_type in {'task_analysis', 'set_of_targets', 'shaping'}:
+            advanced_sub_items = _simulate_advance_sub_items(sub_items_state, sub_item_progression)
+
+        if advanced_sub_items:
+            entry['sub_items_after'] = [dict(i) for i in sub_items_state]
+            entry['explanation'] = (
+                f'Mastery criteria met — advanced sub-item chain ({sub_item_progression}); '
+                'target phase unchanged until the whole chain is mastered.'
+            )
+            streak = []
+        else:
+            next_status = phase_config.get('on_success')
+            status = next_status or status
+            streak = []
+            entry['explanation'] = (
+                f'Mastery criteria held for {n_consecutive} consecutive sessions at {threshold_pct}% — '
+                f'advanced to "{status}".'
+            )
+        entry['status_after'] = status
+        results.append(entry)
+
+    return results
+
+
+def _simulate_advance_sub_items(sub_items_state: list[dict], progression: str) -> bool:
+    """Pure analogue of `_advance_sub_items_if_needed`, operating on plain
+    {'key','label','status'} dicts instead of TargetSubItem rows."""
+    open_statuses = {'probe', 'acquisition'}
+    waiting = [item for item in sub_items_state if item.get('status') == 'waiting']
+    current = [item for item in sub_items_state if item.get('status') in open_statuses]
+    if not waiting and not current:
+        return False
+
+    if progression == 'total_task':
+        for item in current:
+            item['status'] = 'mastered'
+        if waiting:
+            for item in waiting:
+                item['status'] = 'acquisition'
+            return True
+        return any(item.get('status') != 'mastered' for item in sub_items_state)
+
+    for item in current:
+        item['status'] = 'mastered'
+    if waiting:
+        next_item = waiting[-1] if progression == 'backward' else waiting[0]
+        next_item['status'] = 'acquisition'
+        return True
+    return False
+
+
+def simulate_fading_sequence(
+    *,
+    prompting_levels: list[dict],
+    fading_hint_mode: str,
+    fading_hint_settings: dict,
+    measurement_type: str,
+    sub_items: list[dict],
+    initial_prompt_level_index: int,
+    sessions: list[dict],
+) -> list[dict]:
+    """Forward simulation of `_fade_if_criteria_met` across synthetic sessions.
+
+    `sessions[i]['trials']` is the same per-trial shape `simulate_session_metric`
+    takes, but evaluated per-prompt-level using the plain
+    `response_score > 0` rule (never the mastery success_score) — matching
+    `_fade_if_criteria_met`, which intentionally does not require independent
+    responses for fading.
+    """
+    levels = [lvl for lvl in prompting_levels if not lvl.get('exclude_from_fading')]
+    results: list[dict] = []
+    if fading_hint_mode not in {'across_trials', 'across_sessions'} or len(levels) < 2:
+        for idx in range(len(sessions)):
+            results.append({
+                'session_index': idx,
+                'prompt_level_before': initial_prompt_level_index,
+                'prompt_level_after': initial_prompt_level_index,
+                'explanation': 'Fading is disabled (no across_trials/across_sessions hint mode, or fewer than 2 fadeable levels).',
+            })
+        return results
+
+    idx = min(initial_prompt_level_index, len(levels) - 1)
+    n_consecutive = fading_hint_settings.get('decrease_across', 3)
+    n_regression_consecutive = fading_hint_settings.get('increase_across', n_consecutive)
+    threshold_pct = fading_hint_settings.get('decrease_match_pct', 100)
+    regression_threshold_pct = fading_hint_settings.get('increase_match_pct', 0)
+    min_trials = 1
+
+    session_window: list[tuple[int, float]] = []  # (total, pct) at current label, most-recent-last
+
+    for i, session in enumerate(sessions):
+        current_label = levels[idx].get('label')
+        trials = [t for t in (session.get('trials') or []) if t.get('prompt_level_label') == current_label]
+        trial_rows = [
+            (t.get('response_score'), t.get('trial_number'), t.get('sub_item_key'), t.get('value_seconds'))
+            for t in trials
+        ]
+        total, correct = _pass_stats_core(
+            measurement_type=measurement_type, sub_items=sub_items or [], trial_rows=trial_rows, max_score=None,
+        )
+        entry = {
+            'session_index': i,
+            'prompt_level_before': idx,
+            'prompt_level_after': idx,
+            'prompt_level_label': current_label,
+            'total': total,
+            'explanation': '',
+        }
+
+        if fading_hint_mode == 'across_trials':
+            if total < min(n_consecutive, n_regression_consecutive):
+                entry['explanation'] = f'Only {total} trial(s) at "{current_label}" — not enough to evaluate fading this session.'
+                results.append(entry)
+                continue
+            pct = correct / total * 100 if total else 0
+            all_advance = total >= n_consecutive and pct >= threshold_pct
+            all_regress = total >= n_regression_consecutive and pct <= regression_threshold_pct
+        else:
+            session_window.append((total, (correct / total * 100) if total else 0))
+            window = session_window[-max(n_consecutive, n_regression_consecutive):]
+            advance_window = window[-n_consecutive:]
+            regress_window = window[-n_regression_consecutive:]
+            if len(window) < min(n_consecutive, n_regression_consecutive) or any(t < min_trials for t, _ in window):
+                entry['explanation'] = f'Not enough consecutive sessions yet at "{current_label}" to evaluate fading.'
+                results.append(entry)
+                continue
+            all_advance = len(advance_window) >= n_consecutive and all(p >= threshold_pct for _, p in advance_window)
+            all_regress = len(regress_window) >= n_regression_consecutive and all(p <= regression_threshold_pct for _, p in regress_window)
+
+        if all_advance and idx > 0:
+            idx -= 1
+            session_window = []
+            entry['explanation'] = f'Independent responding at/above {threshold_pct}% — faded to a less intrusive prompt level.'
+        elif all_regress and idx < len(levels) - 1:
+            idx += 1
+            session_window = []
+            entry['explanation'] = f'Accuracy at/below {regression_threshold_pct}% — re-prompted to a more intrusive level.'
+        else:
+            entry['explanation'] = 'Performance held — no prompt-level change.'
+
+        entry['prompt_level_after'] = idx
+        results.append(entry)
+
+    return results
+
+
+def simulate_program(payload: dict) -> dict:
+    """Top-level orchestrator for `POST /programs/simulate`. `payload` is a
+    plain dict already validated/resolved by the API layer (inline
+    workflow_phases/prompting_levels or the phases/levels pulled from an
+    org-scoped template). Returns the full per-session trace plus chart-ready
+    series. Purely a read — never touches Target/TargetSubItem rows."""
+    measurement_type = payload['measurement_type']
+    sub_items = payload.get('sub_items') or []
+    sub_item_progression = payload.get('sub_item_progression') or 'total_task'
+    mastery_mode = payload.get('mastery_mode') or 'automatic'
+    initial_status = payload.get('initial_status') or (payload.get('workflow_phases') or [{}])[0].get('phase', 'probe')
+    workflow_phases = payload.get('workflow_phases') or []
+    prompting_levels = payload.get('prompting_levels') or []
+    fading_hint_mode = payload.get('fading_hint_mode') or 'none'
+    fading_hint_settings = payload.get('fading_hint_settings') or {}
+    initial_prompt_level_index = payload.get('initial_prompt_level_index') or 0
+    sessions = payload.get('sessions') or []
+    only_first = payload.get('only_probe_first') or payload.get('first_trials')
+
+    success_score = None
+    for lvl in prompting_levels:
+        if lvl.get('is_success'):
+            success_score = lvl['score']
+            break
+    if success_score is None and prompting_levels:
+        success_score = max((lvl.get('score', 0) for lvl in prompting_levels), default=None)
+
+    session_metrics = [
+        simulate_session_metric(
+            measurement_type=measurement_type,
+            sub_items=sub_items,
+            trials=session.get('trials'),
+            behavior_metric=session.get('behavior_metric'),
+            only_first=only_first,
+            success_score=success_score,
+        )
+        for session in sessions
+    ]
+
+    mastery_trace = simulate_mastery_sequence(
+        workflow_phases=workflow_phases,
+        measurement_type=measurement_type,
+        sub_items=sub_items,
+        sub_item_progression=sub_item_progression,
+        mastery_mode=mastery_mode,
+        initial_status=initial_status,
+        session_metrics=session_metrics,
+    )
+    fading_trace = simulate_fading_sequence(
+        prompting_levels=prompting_levels,
+        fading_hint_mode=fading_hint_mode,
+        fading_hint_settings=fading_hint_settings,
+        measurement_type=measurement_type,
+        sub_items=sub_items,
+        initial_prompt_level_index=initial_prompt_level_index,
+        sessions=sessions,
+    )
+
+    chart_series = [
+        {
+            'session_index': i,
+            'value': session_metrics[i].get('value'),
+            'status': mastery_trace[i]['status_after'] if i < len(mastery_trace) else initial_status,
+            'prompt_level_index': fading_trace[i]['prompt_level_after'] if i < len(fading_trace) else initial_prompt_level_index,
+        }
+        for i in range(len(sessions))
+    ]
+
+    return {
+        'session_metrics': session_metrics,
+        'mastery_trace': mastery_trace,
+        'fading_trace': fading_trace,
+        'chart_series': chart_series,
+        'final_status': mastery_trace[-1]['status_after'] if mastery_trace else initial_status,
+        'final_prompt_level_index': fading_trace[-1]['prompt_level_after'] if fading_trace else initial_prompt_level_index,
+    }

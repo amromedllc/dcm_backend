@@ -1,6 +1,7 @@
 import os
 from copy import copy
 from functools import wraps
+from inspect import signature
 from types import SimpleNamespace
 
 from django.core.exceptions import ObjectDoesNotExist
@@ -75,7 +76,9 @@ from .schemas import (
     KnowledgeBaseMediaSchema,
     KnowledgeBaseModuleSchema, KnowledgeBaseModuleRequest, KnowledgeBaseModuleUpdateRequest,
     KnowledgeBaseTopicSchema, KnowledgeBaseTopicRequest, KnowledgeBaseTopicUpdateRequest,
+    ProgramSimulateRequest, ProgramSimulateResponse,
 )
+from .services import simulate_program
 
 router = Router(auth=partner_auth)
 
@@ -109,8 +112,46 @@ def _atomic_program_edit(view):
     def wrapped(request, *args, **kwargs):
         _require_program_write(request, 'edit')
         with transaction.atomic():
-            return view(request, *args, **kwargs)
+            from .instruction_versions import ensure_instruction_revision
+            arguments = signature(view).bind(request, *args, **kwargs).arguments
+            program_id = arguments.get('program_id')
+            if program_id is None and 'target_id' in arguments:
+                program_id = _get_target_or_404(request, arguments['target_id']).program_id
+            if program_id is None and 'material_id' in arguments:
+                material = ProgramMaterial.objects.filter(pk=arguments['material_id']).first()
+                if material is None:
+                    raise HttpError(404, 'Learning material not found')
+                program_id = material.program_id
+            program = _get_program_or_404(request, program_id)
+            _check_program_write(request, program, 'edit')
+            ensure_instruction_revision(program.pk)
+            result = view(request, *args, **kwargs)
+            ensure_instruction_revision(program.pk, request.user)
+            return result
     return wrapped
+
+
+def _atomic_prompting_instruction_edit(action):
+    """Capture affected client packages before and after a shared prompt edit."""
+    def decorate(view):
+        @wraps(view)
+        def wrapped(request, template_id, *args, **kwargs):
+            _require_settings_permission(request, f'settings_prompting_templates_{action}')
+            if not _settings_qs(PromptingTemplate, request).filter(pk=template_id).exists():
+                raise HttpError(404, 'Template not found')
+            from .instruction_versions import ensure_instruction_revision
+            with transaction.atomic():
+                program_ids = list(Program.objects.filter(
+                    models.Q(prompting_template_id=template_id) | models.Q(targets__prompting_template_id=template_id),
+                    is_template=False).order_by('id').values_list('id', flat=True).distinct())
+                for program_id in program_ids:
+                    ensure_instruction_revision(program_id)
+                result = view(request, template_id, *args, **kwargs)
+                for program_id in program_ids:
+                    ensure_instruction_revision(program_id, request.user)
+                return result
+        return wrapped
+    return decorate
 
 
 def _check_program_write(request, program: Program, action: str) -> None:
@@ -968,6 +1009,61 @@ def _optimized_program_image_url(request, image_field) -> str | None:
 # Programs
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Rule simulator — read-only dry run of mastery/probe/prompt-fading rules
+# against synthetic trial/session data. Never reads or writes Target,
+# TargetSubItem, or audit rows, and never accepts/logs patient data (callers
+# send only synthetic trial scores/metrics, not client-identifying content).
+# Registered before '/programs/{program_id}' so the literal path wins the
+# route match (ninja groups same-path operations into one view, so a later
+# '/programs/{program_id}' would otherwise swallow this with a 405).
+# ---------------------------------------------------------------------------
+
+@router.post('/programs/simulate', response=ProgramSimulateResponse)
+def simulate_program_rules(request, data: ProgramSimulateRequest):
+    _require_any_permission(request, (
+        'settings_workflows_view', 'org_programs_view', 'client_programs',
+    ))
+
+    payload = data.dict()
+
+    if data.workflow_template_id is not None:
+        try:
+            template = _settings_qs(WorkflowTemplate, request).get(id=data.workflow_template_id)
+        except WorkflowTemplate.DoesNotExist:
+            raise HttpError(404, 'Workflow template not found')
+        payload['workflow_phases'] = template.phases
+    elif not data.workflow_phases:
+        raise HttpError(400, 'Either workflow_template_id or workflow_phases is required')
+
+    if data.prompting_template_id is not None:
+        try:
+            template = _settings_qs(PromptingTemplate, request).get(id=data.prompting_template_id)
+        except PromptingTemplate.DoesNotExist:
+            raise HttpError(404, 'Prompting template not found')
+        payload['prompting_levels'] = template.levels
+        payload['fading_hint_mode'] = template.fading_hint_mode
+        payload['fading_hint_settings'] = template.fading_hint_settings
+    elif data.prompting_levels:
+        payload['fading_hint_mode'] = payload.get('fading_hint_mode') or 'none'
+        payload.setdefault('fading_hint_settings', {})
+    else:
+        payload['prompting_levels'] = []
+        payload['fading_hint_mode'] = 'none'
+        payload.setdefault('fading_hint_settings', {})
+
+    if not payload.get('initial_status'):
+        phases = payload.get('workflow_phases') or []
+        payload['initial_status'] = phases[0].get('phase') if phases else None
+        if not payload['initial_status']:
+            raise HttpError(400, 'initial_status is required when workflow_phases has no phases')
+
+    payload['sessions'] = [s.dict() if hasattr(s, 'dict') else s for s in data.sessions]
+
+    result = simulate_program(payload)
+    return result
+
+
 @router.get('/programs', response=list[ProgramListSchema])
 def list_programs(request, client_id: int, category: str | None = None, status: str | None = None, include_archived: bool = False):
     _require_program_read(request)
@@ -1113,6 +1209,7 @@ def list_program_materials(request, program_id: int):
 
 
 @router.post('/programs/{program_id}/materials', response={201: ProgramMaterialSchema})
+@_atomic_program_edit
 def upload_program_material(
     request,
     program_id: int,
@@ -1136,6 +1233,7 @@ def upload_program_material(
 
 
 @router.delete('/program-materials/{material_id}', response={204: None})
+@_atomic_program_edit
 def delete_program_material(request, material_id: int):
     _require_program_write(request, 'edit')
     try:
@@ -1547,6 +1645,7 @@ def _build_target(request, program: Program, data: TargetCreateRequest) -> Targe
 
 
 @router.post('/programs/{program_id}/targets', response={201: TargetSchema})
+@_atomic_program_edit
 def create_target(request, program_id: int, data: TargetCreateRequest):
     _require_program_write(request, 'edit')
     program = _get_program_or_404(request, program_id)
@@ -1660,6 +1759,7 @@ def update_target(request, target_id: int, data: TargetUpdateRequest):
 
 
 @router.delete('/targets/{target_id}', response={204: None})
+@_atomic_program_edit
 def delete_target(request, target_id: int):
     _require_program_write(request, 'edit')
     target = _get_target_or_404(request, target_id)
@@ -1934,6 +2034,7 @@ def create_prompting_template(request, data: PromptingTemplateCreateRequest):
 
 
 @router.patch('/programs/templates/prompting/{template_id}', response=PromptingTemplateSchema)
+@_atomic_prompting_instruction_edit('edit')
 def update_prompting_template(request, template_id: int, data: PromptingTemplateUpdateRequest):
     _require_settings_permission(request, 'settings_prompting_templates_edit')
     try:
@@ -1962,6 +2063,7 @@ def update_prompting_template(request, template_id: int, data: PromptingTemplate
 
 
 @router.delete('/programs/templates/prompting/{template_id}', response={204: None})
+@_atomic_prompting_instruction_edit('delete')
 def delete_prompting_template(request, template_id: int):
     _require_settings_permission(request, 'settings_prompting_templates_delete')
     try:

@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.utils import timezone
+from django.db import transaction
 from django.db.models import Case, When
 from ninja.errors import HttpError
 
@@ -106,11 +107,16 @@ def _snapshot_sub_items(target) -> list[dict]:
     return target.sub_items
 
 
-def _visible_prompting_levels(program: Program, target) -> tuple[dict | None, int]:
+def _visible_prompting_levels(program: Program, target, instruction_package=None) -> tuple[dict | None, int]:
     pt = target.prompting_template or program.prompting_template
+    if instruction_package is not None:
+        from types import SimpleNamespace
+        instruction_target = next((row for row in instruction_package.get('targets', []) if row['id'] == target.pk), {})
+        frozen = instruction_target.get('prompting_template') or instruction_package.get('prompting_template')
+        pt = SimpleNamespace(**frozen) if frozen else None
     if not pt:
         return None, 0
-    hidden = set(program.hidden_prompt_level_labels or [])
+    hidden = set((instruction_package.get('hidden_prompt_level_labels', []) if instruction_package is not None else program.hidden_prompt_level_labels) or [])
     levels = [level for level in pt.levels if level.get('label') not in hidden]
     if not levels:
         levels = pt.levels
@@ -145,6 +151,7 @@ def resolve_session_lesson(client_id, explicit_lesson_id=None, appointment=None,
     return None
 
 
+@transaction.atomic
 def build_program_snapshot(
     client_id: int, lesson_id: int | None = None, restrict_to_lesson: bool = False,
     program_ids: list[int] | None = None,
@@ -208,12 +215,22 @@ def build_program_snapshot(
         .order_by('display_order', 'name')
     )
 
-    for program in programs_qs:
+    programs = list(programs_qs)
+    # Keep lock ordering consistent with shared-template edits even when lessons
+    # display programs in different orders. Display order below is unchanged.
+    list(Program.objects.filter(pk__in=[p.pk for p in programs]).order_by('pk')
+         .select_for_update().values_list('pk', flat=True))
+    for program in programs:
+        from apps.programs.instruction_versions import ensure_instruction_revision
+        revision = ensure_instruction_revision(program.pk)
+        # Use the same frozen package as the version reference, even if a later edit races.
+        package = revision.content if revision else {}
+        instruction_targets = {row['id']: row for row in package.get('targets', [])}
         targets_data = []
         for target in program.targets.visible_to_staff():
             if not _target_due_for_session(target):
                 continue
-            prompting_template, current_prompt_level_index = _visible_prompting_levels(program, target)
+            prompting_template, current_prompt_level_index = _visible_prompting_levels(program, target, package)
             phase_config = _workflow_phase_for_target(target, target.status) or {}
             minimum_trials = (phase_config.get('criteria') or {}).get('minimum_trials')
             targets_data.append({
@@ -226,9 +243,9 @@ def build_program_snapshot(
                 'timer_type': target.timer_type,
                 'sub_items': _snapshot_sub_items(target),
                 'sub_item_progression': target.sub_item_progression,
-                'sd_text': target.sd_text,
-                'teaching_instructions': target.teaching_instructions,
-                'instructions_html': target.instructions_html,
+                'sd_text': instruction_targets.get(target.pk, {}).get('sd_text', target.sd_text),
+                'teaching_instructions': instruction_targets.get(target.pk, {}).get('teaching_instructions', target.teaching_instructions),
+                'instructions_html': instruction_targets.get(target.pk, {}).get('instructions_html', target.instructions_html),
                 'interval_seconds': target.interval_seconds,
                 'interval_sync_with_session': target.interval_sync_with_session,
                 'interval_warn_before_end': target.interval_warn_before_end,
@@ -246,6 +263,12 @@ def build_program_snapshot(
             })
 
         snapshot['programs'].append({
+            'instruction_revision_id': revision.pk if revision else None,
+            'instruction_version': revision.number if revision else None,
+            'instructions': package.get('instructions', program.instructions),
+            'instructions_html': package.get('instructions_html', program.instructions_html),
+            'professional_instructions_html': package.get('professional_instructions_html', program.professional_instructions_html),
+            'instruction_materials': package.get('materials', []),
             'id': program.id,
             'name': program.name,
             'category': program.category,

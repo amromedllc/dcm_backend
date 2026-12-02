@@ -1552,11 +1552,16 @@ def update_user(request, user_id: int, data: UserUpdateRequest):
 
 
 @router.get('/admin/logs', auth=jwt_auth)
-def get_logs(request, limit: int = 200):
-    if not request.user.has_role('admin'):
-        raise HttpError(403, 'Admin access required')
-    from shared.log_buffer import get_recent_logs
-    return {'logs': get_recent_logs(limit)}
+def get_logs(request, limit: int = 200, category: str = 'all'):
+    if not request.user.is_superuser:
+        raise HttpError(403, 'Superadmin access required')
+    from shared.log_buffer import LOG_CATEGORIES
+    if category not in LOG_CATEGORIES:
+        raise HttpError(400, 'Invalid log category')
+    if not 1 <= limit <= 1000:
+        raise HttpError(400, 'Limit must be between 1 and 1000')
+    from shared.log_buffer import get_recent_logs, get_recent_log_entries
+    return {'logs': get_recent_logs(limit, category), 'entries': get_recent_log_entries(limit, category)}
 
 
 @router.get('/admin/role-permissions', auth=jwt_auth)

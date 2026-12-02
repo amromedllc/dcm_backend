@@ -1123,3 +1123,92 @@ ProgramCreateRequest.model_rebuild()
 OrgProgramCreateRequest.model_rebuild()
 
 CentralProgramRequest.model_rebuild()
+
+
+# ---------------------------------------------------------------------------
+# Rule simulator
+# ---------------------------------------------------------------------------
+
+class SimulatedTrialSchema(Schema):
+    trial_number: int
+    response_score: int = 0
+    sub_item_key: str | None = None
+    value_seconds: float | None = None
+    prompt_level_label: str | None = None
+
+
+class SimulatedBehaviorMetricSchema(Schema):
+    sample_count: int
+    value: float | None = None
+
+
+class SimulatedSessionSchema(Schema):
+    trials: list[SimulatedTrialSchema] = []
+    behavior_metric: SimulatedBehaviorMetricSchema | None = None
+
+
+class ProgramSimulateRequest(Schema):
+    measurement_type: str
+    measurement: str | None = None
+    workflow_template_id: int | None = None
+    prompting_template_id: int | None = None
+    workflow_phases: list[dict[str, Any]] | None = None
+    prompting_levels: list[dict[str, Any]] | None = None
+    initial_status: str | None = None
+    initial_prompt_level_index: int = 0
+    mastery_mode: str = 'automatic'
+    sub_items: list[dict[str, Any]] = []
+    sub_item_progression: str = 'total_task'
+    only_probe_first: int | None = None
+    sessions: list[SimulatedSessionSchema] = Field(min_length=1)
+
+    @field_validator('sessions')
+    @classmethod
+    def _check_sessions(cls, v):
+        if len(v) > 200:
+            raise ValueError('at most 200 synthetic sessions may be simulated at once')
+        return v
+
+
+class SessionMetricSchema(Schema):
+    total: int
+    correct: int | None = None
+    value: float | None = None
+
+
+class MasteryTraceEntrySchema(Schema):
+    session_index: int
+    status_before: str
+    status_after: str
+    total: int
+    value: float | None = None
+    minimum_trials_met: bool | None = None
+    streak_result: bool | None = None
+    streak_progress: str | None = None
+    explanation: str
+    sub_items_after: list[dict[str, Any]] = []
+
+
+class FadingTraceEntrySchema(Schema):
+    session_index: int
+    prompt_level_before: int
+    prompt_level_after: int
+    prompt_level_label: str | None = None
+    total: int | None = None
+    explanation: str
+
+
+class ChartSeriesPointSchema(Schema):
+    session_index: int
+    value: float | None = None
+    status: str
+    prompt_level_index: int
+
+
+class ProgramSimulateResponse(Schema):
+    session_metrics: list[SessionMetricSchema]
+    mastery_trace: list[MasteryTraceEntrySchema]
+    fading_trace: list[FadingTraceEntrySchema]
+    chart_series: list[ChartSeriesPointSchema]
+    final_status: str
+    final_prompt_level_index: int

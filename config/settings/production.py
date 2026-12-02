@@ -57,6 +57,7 @@ TENANT_APPS = [
     'apps.exports',
     'apps.integrations',
     'apps.notifications',
+    'apps.training',
     'apps.audit',
 ]
 
@@ -72,6 +73,7 @@ TENANT_DOMAIN_MODEL = 'tenants.Domain'
 SHOW_PUBLIC_IF_NO_TENANT_FOUND = False
 
 MIDDLEWARE = [
+    'shared.request_logging.APIRequestLoggingMiddleware',
     'shared.middleware.TenantResolverMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
@@ -193,6 +195,10 @@ CELERY_TIMEZONE = 'UTC'
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 30 * 60  # 30 minutes max per task
 CELERY_BEAT_SCHEDULE = {
+    'staff-training-reminders': {
+        'task': 'apps.training.tasks.send_training_reminders',
+        'schedule': crontab(hour=8, minute=0),
+    },
     'upcoming-appointment-reminders': {
         'task': 'apps.notifications.tasks.send_upcoming_appointment_reminders',
         'schedule': crontab(minute='*/5'),
@@ -272,7 +278,7 @@ EMAIL_USE_SSL = env.bool('EMAIL_USE_SSL', default=False)
 EMAIL_TIMEOUT = env.int('EMAIL_TIMEOUT', default=15)
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='notifications@progressly.io')
 SERVER_EMAIL = env('SERVER_EMAIL', default=DEFAULT_FROM_EMAIL)
-EMAIL_BACKEND = env(
+EMAIL_DELIVERY_BACKEND = env(
     'EMAIL_BACKEND',
     default=(
         'django.core.mail.backends.smtp.EmailBackend'
@@ -280,6 +286,8 @@ EMAIL_BACKEND = env(
         else 'django.core.mail.backends.console.EmailBackend'
     ),
 )
+
+EMAIL_BACKEND = 'shared.email_logging.LoggingEmailBackend'
 
 # Base URL of the web app, used to build absolute links in outbound emails
 # (e.g. the "View in Progressly" button on notification emails).
@@ -358,7 +366,7 @@ LOGGING['handlers']['audit_console'] = {
     'class': 'logging.StreamHandler', 'formatter': 'audit_json',
 }
 LOGGING.setdefault('loggers', {})['dcm.audit'] = {
-    'handlers': ['audit_console'], 'level': 'INFO', 'propagate': False,
+    'handlers': ['audit_console', 'ringbuffer'], 'level': 'INFO', 'propagate': False,
 }
 
 UNFOLD = {

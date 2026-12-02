@@ -34,6 +34,112 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## expanded-superadmin-log-categories | 2026-12-01 | Expanded superadmin log categories
+Version: v2.51.0
+Status: Draft
+
+**Improvements**
+- Superadmin Logs now separates **Application Logs**, **Error Logs**, **API Logs**, **API Error Logs**, **API Requests**, **Email Logs**, and **Security & Audit Logs**, alongside **All Logs**.
+- API request events include method, route template, response status, and duration. API Error Logs includes 4xx and 5xx responses; Error Logs filters application errors.
+- Category panels list individual events with counts and search. Select an API request to inspect its unique request ID, timestamp, method, route, status, and duration; repeated calls remain separate entries.
+- Email Logs records transport attempts and accepted/failed message counts without recipient addresses, subjects, message bodies, or provider exception details. Transport acceptance does not confirm inbox delivery.
+- Security & Audit Logs exposes event summaries without clinical identifiers or audit metadata. Existing protected audit sinks remain intact.
+- Logs remain bounded, in-memory, and local to each server process. Restart the backend to load the new middleware and email wrapper; background-worker logs are not aggregated into the web process.
+
+## categorized-superadmin-settings | 2026-12-01 | Categorized superadmin settings
+Version: v2.51.0
+Status: Draft
+
+**Improvements**
+- **Settings Control** gives superadmins a categorized landing page with Facility Settings, Developer Settings, API Settings, and Content & Updates.
+- Refreshed the superadmin workspace with a branded top bar, compact category navigation, accented settings cards, and responsive layouts for light and dark themes.
+- Category buttons show available page counts; descriptive cards open administration controls inside the same workspace. Category navigation stays visible, with page switching and a back-to-category action. The layout adapts to smaller screens and follows the current theme.
+- Delegated administrators see only categories and pages allowed by their existing access.
+- Superadmins use the category navigation inside Settings Control without the outer application sidebar. The top bar retains account access, sign out, and a link back to Settings Control.
+
+## categorized-superadmin-logs | 2026-12-01 | Categorized superadmin logs
+Version: v2.51.0
+Status: Draft
+
+**Improvements**
+- Superadmins can open **Logs** from platform navigation and switch between **API logs**, **Application logs**, and **All logs**, with manual refresh and clear empty/error states.
+- API logs separate Django request/server messages from other application messages. The viewer shows recent in-memory server logs; it does not add request-body logging or persistent log storage.
+- Shared application logs are restricted to platform superadmins.
+
+## program-change-acknowledgments | 2026-11-30 | Program change acknowledgments
+Version: v2.50.0
+Status: Draft
+
+**New Features**
+- **Instruction updates** on client programs shows version history and a side-by-side comparison of changed instructions, prompting steps, target instructions, and learning-material references.
+- Staff can **Mark reviewed** for a specific version or ask a question. A newer update remains pending until that version is reviewed; asking a question does not mark it reviewed.
+- Supervisors and administrators with program-edit permission can see which currently assigned staff have reviewed each version and record answers to staff questions.
+- The client's Sessions page shows pending instruction updates before recording. Reviews remain advisory and never block recording.
+- New session snapshots retain their instruction version and program instructions. Later program edits do not rewrite earlier sessions.
+
+## staff-training-competency-tracker | 2026-11-30 | Staff training and competency tracking
+Version: v2.49.0
+Status: Draft
+
+**New Features**
+- **Staff Training** lets administrators and supervisors create courses with lessons, optional video/resource links, quizzes, and practical competency criteria, then assign them to staff with due dates.
+- Staff complete lessons and server-scored quizzes in **My training**. Supervisors record observed competency assessments; quiz attempts and observations stay in history.
+- **Team progress** shows overdue training, completion records, and upcoming renewals, with search, status filters, and CSV export.
+- Published course content stays fixed. Copy a course to create a new version, archive it to stop new assignments, or cancel an incorrect assignment with a reason while retaining its history.
+- Optional completion validity dates support renewal tracking. Daily in-app due-date and renewal reminders honor notification preferences when the scheduled worker is running.
+
+## customizable-keyboard-shortcuts | 2026-11-30 | Customizable keyboard shortcuts
+Version: v2.48.0
+Status: Draft
+
+**New Features**
+- Added a "Keyboard shortcuts" panel in Account → Appearance listing every
+  shortcut (Quick Jump, theme toggle, and one-key jumps to Dashboard, Clients,
+  Activities, Group Sessions, Supervision, Progress, Program Library, and
+  Settings).
+- Click any shortcut to record a new key combination, or reset it back to the
+  default. Shortcuts only ever jump to pages you already have permission to
+  view, and never trigger while typing in a text field.
+- Shortcuts now display and match the right key for your platform
+  automatically (⌘ on Mac, Ctrl elsewhere).
+
+## navigation-ui-refresh | 2026-11-30 | Updated navigation look: floating sidebar, Quick Jump, top bar
+Version: v2.47.0
+Status: Draft
+
+**New Features**
+- The sidebar now floats with rounded corners and a visible margin in both its
+  expanded and collapsed states.
+- A "Search..." / Quick Jump button opens a command palette (also opened with
+  ⌘K) that jumps straight to any page you have access to.
+- A persistent top bar (search, notifications, Settings, and your avatar) now
+  appears consistently across every page.
+- The Account page's section list moved from tabs into a left-hand navigation
+  card, matching the Settings page's layout.
+
+## program-mastery-rule-simulator | 2026-11-30 | Program & Mastery Rule Simulator
+Version: v2.46.0
+Status: Draft
+
+**New Features**
+- **Simulate rules** on a workflow or prompting template (Settings) or while
+  configuring a target: build a synthetic session sequence — or pick a preset
+  like "Steady mastery" or "Too few trials per session" — and preview how the
+  mastery, probe, and prompt-fading rules would respond before assigning the
+  program to a real client.
+- Shows an accuracy chart across the simulated sessions with markers for phase
+  transitions and prompt-level changes, plus a session-by-session explanation
+  of why each one advanced, faded, held, or was skipped.
+- Simulations are read-only: no client data, targets, or audit history are
+  touched.
+
+## quick-jump-navigation | 2026-11-30 | Quick Jump navigation
+Version: v2.45.0
+Status: Draft
+
+**New Features**
+- Press Cmd+K (Ctrl+K on Windows) anywhere in the app to open Quick Jump, a search box that lists every page you have access to. Type to filter, use arrow keys and Enter, or click to go straight there.
+
 ## tpms-client-contact-details | 2026-11-27 | Keep client contact details from TherapyPMS
 Version: v2.44.0
 Status: Draft

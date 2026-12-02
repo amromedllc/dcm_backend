@@ -1,4 +1,6 @@
 PREFERENCE_TYPES = [
+    ('training_assigned', 'Staff training assigned'),
+    ('training_reminder', 'Training due dates and renewals'),
     ('appointment_reminder', 'Upcoming appointment reminder'),
     ('appointment_changed', 'Appointment schedule changed'),
     ('file_upload_failed', 'File upload failed'),
