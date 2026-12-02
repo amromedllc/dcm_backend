@@ -39,14 +39,16 @@ Version: v2.53.0
 Status: Draft
 
 **New Features**
-- Administrators can create a caregiver account for a client from Caregiver Practice and send a password setup invitation.
+- The dedicated **Admin → Caregivers** page lists caregiver accounts, linked clients and invitation status. A dedicated **Caregivers** section in **Admin → Privileges** provides separate View, Create, Edit and Delete controls, all enabled for admins by default. Other roles can receive these permissions independently. Authorized users can create accounts, edit names, email and linked client, send invitations, activate or deactivate access and delete accounts. Deletion retains clinical history and audit records. Client, organization and facility access boundaries still apply.
 
 **Improvements**
 - Caregivers sign in with a Progressly password and can use Forgot password, without depending on TherapyPMS login.
 - The caregiver schedule uses appointments stored in Progressly.
+- Changing a caregiver’s email or client signs out existing sessions and expires previous password links. Earlier practice assignments and reports stay with their original client.
+- Caregiver management follows the existing admin page design, with a table, status badges, pagination and dialogs for account creation and password links.
 
 <!-- developer-fix -->
-Apply accounts migration 0026 to the shared schema before serving this change. Existing caregiver accounts need a local password setup/reset. Local client links remain organization- and facility-scoped; legacy external links are retained.
+Apply accounts migrations 0026 and 0027 to the shared schema before serving this change. Existing caregiver accounts need a local password setup/reset. Local client links remain organization- and facility-scoped; legacy external links are retained.
 <!-- /developer-fix -->
 
 ## caregiver-home-practice-review | 2026-12-02 | Caregiver home practice and clinician review

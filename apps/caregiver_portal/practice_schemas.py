@@ -1,3 +1,5 @@
+import re
+from typing import Literal
 from datetime import date
 from uuid import UUID
 
@@ -58,9 +60,25 @@ class ReviewInput(Schema):
 
 
 class CaregiverCreateInput(Schema):
+    relationship: Literal['', 'parent', 'guardian', 'grandparent', 'sibling', 'other'] = ''
+    phone_number: str = Field(default='', max_length=20)
+    preferred_contact_method: Literal['', 'email', 'phone'] = ''
+    preferred_language: str = Field(default='', max_length=64)
     email: EmailStr
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
+
+    @field_validator('phone_number', 'preferred_language')
+    @classmethod
+    def trim_optional(cls, value):
+        return value.strip()
+
+    @field_validator('phone_number')
+    @classmethod
+    def valid_phone(cls, value):
+        if value and (not re.fullmatch(r'[+0-9 ().xX-]+', value) or not any(char.isdigit() for char in value)):
+            raise ValueError('Enter a valid phone number')
+        return value
 
     @field_validator('first_name', 'last_name')
     @classmethod
@@ -68,3 +86,7 @@ class CaregiverCreateInput(Schema):
         if not value.strip():
             raise ValueError('Enter a name')
         return value.strip()
+
+
+class CaregiverUpdateInput(CaregiverCreateInput):
+    client_id: StrictInt = Field(gt=0)

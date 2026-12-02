@@ -25,7 +25,7 @@ def _scope(request) -> tuple[int, Client]:
     returning a nullable value a caller might forget to check."""
     user = request.user
     tenant = getattr(request, 'tenant', None)
-    if tenant is None or not tenant.is_active or user.organization_id != tenant.pk or not user.is_caregiver:
+    if tenant is None or not tenant.is_active or user.organization_id != tenant.pk or not user.is_caregiver or user.caregiver_deleted_at is not None:
         raise HttpError(403, 'Access denied')
     if user.caregiver_client_id is not None:
         client = Client.objects.filter(pk=user.caregiver_client_id).first()

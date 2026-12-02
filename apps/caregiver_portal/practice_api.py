@@ -9,14 +9,14 @@ from ninja.errors import HttpError
 
 from apps.accounts.auth import caregiver_auth, jwt_auth
 from apps.accounts.models import User
-from apps.accounts.permissions import require_permission, user_has_permission, resolve_permission_organization
+from apps.accounts.permissions import require_permission, require_any_permission, user_has_permission, resolve_permission_organization
 from apps.audit.models import AuditLog
-from apps.clients.api import _get_client_or_404
+from apps.clients.api import _get_client_or_404, _get_accessible_clients
 from apps.programs.models import Program, Target
 from shared.tenancy import current_org_id
 from .api import _scope
 from .models import PracticeAssignment, PracticeSubmission, PracticeReview
-from .practice_schemas import AssignmentInput, ArchiveInput, SubmissionInput, ReviewInput, CaregiverCreateInput
+from .practice_schemas import AssignmentInput, ArchiveInput, SubmissionInput, ReviewInput, CaregiverCreateInput, CaregiverUpdateInput
 
 staff_router = Router(auth=jwt_auth)
 portal_router = Router(auth=caregiver_auth)
@@ -58,7 +58,55 @@ def _caregivers(client):
     if client.external_id and client.external_id.isdigit():
         links |= Q(caregiver_client_id__isnull=True, external_client_id=int(client.external_id))
     return User.objects.filter(links, organization_id=current_org_id(),
-        external_admin_id=client.external_admin_id, role='caregiver', is_active=True)
+        external_admin_id=client.external_admin_id, role='caregiver', is_active=True, caregiver_deleted_at__isnull=True)
+
+
+@staff_router.get('/caregivers')
+def list_caregivers(request, offset: int = 0):
+    from apps.accounts.api import _latest_password_links, _password_link_status
+    if request.user.organization_id != current_org_id():
+        raise HttpError(403, 'Access denied')
+    require_permission(request, 'caregivers_view')
+    if offset < 0:
+        raise HttpError(400, 'Invalid offset')
+    users = User.objects.filter(role=User.Role.CAREGIVER, organization_id=current_org_id(),
+                                external_admin_id=request.user.external_admin_id, caregiver_deleted_at__isnull=True)
+    clients = _get_accessible_clients(request)
+    if request.user.external_admin_id is not None:
+        users = users.filter(external_admin_id=request.user.external_admin_id)
+        clients = clients.filter(external_admin_id=request.user.external_admin_id)
+    count = users.count()
+    rows = list(users.order_by('last_name', 'first_name', 'id')[offset:offset + 25])
+    links = _latest_password_links([user.pk for user in rows])
+    local_ids = [user.caregiver_client_id for user in rows if user.caregiver_client_id is not None]
+    external_ids = [str(user.external_client_id) for user in rows if user.caregiver_client_id is None]
+    candidates = list(clients.filter(Q(pk__in=local_ids) | Q(external_id__in=external_ids)))
+    items = []
+    for user in rows:
+        matches = [client for client in candidates if client.external_admin_id == user.external_admin_id and (
+            client.pk == user.caregiver_client_id if user.caregiver_client_id is not None
+            else client.external_id == str(user.external_client_id))]
+        client = matches[0] if len(matches) == 1 else None
+        status, expires_at = _password_link_status(user, links.get(user.pk))
+        items.append(dict(id=user.pk, name=user.full_name, first_name=user.first_name, last_name=user.last_name, email=user.email,
+            relationship=user.caregiver_relationship, phone_number=user.phone_number,
+            preferred_contact_method=user.caregiver_preferred_contact,
+            preferred_language=user.caregiver_preferred_language,
+            last_login=user.last_login, created_at=user.created_at,
+            is_active=user.is_active, client_id=client.pk if client else None,
+            client_name=client.full_name if client else None,
+            invitation_status=status, invitation_expires_at=expires_at))
+    return dict(count=count, items=items)
+
+
+@staff_router.get('/caregiver-clients')
+def caregiver_client_options(request):
+    if request.user.organization_id != current_org_id():
+        raise HttpError(403, 'Access denied')
+    require_permission(request, 'caregivers_view')
+    require_any_permission(request, ('caregivers_create', 'caregivers_edit'))
+    return [dict(id=client.pk, full_name=client.full_name)
+            for client in _get_accessible_clients(request).order_by('last_name', 'first_name', 'id')]
 
 
 @staff_router.post('/clients/{client_id}/caregivers')
@@ -70,11 +118,12 @@ def create_caregiver(request, client_id: int, data: CaregiverCreateInput):
     from apps.accounts.models import PasswordSetLink
     from apps.notifications.service import send_password_set_invite
 
-    if request.user.role != User.Role.ADMIN:
-        raise HttpError(403, 'Administrator required')
-    require_permission(request, 'admin_users_edit')
+    if request.user.organization_id != current_org_id():
+        raise HttpError(403, 'Access denied')
+    require_permission(request, 'caregivers_view')
+    require_permission(request, 'caregivers_create')
     step_up.require_step_up(request)
-    client = _client(request, client_id)
+    client = _get(_get_accessible_clients(request), client_id, 'Client')
     if request.user.organization_id != client.organization_id:
         raise HttpError(403, 'Access denied')
     if request.user.external_admin_id is not None and request.user.external_admin_id != client.external_admin_id:
@@ -88,6 +137,9 @@ def create_caregiver(request, client_id: int, data: CaregiverCreateInput):
         with transaction.atomic():
             user = User.objects.create_user(email=data.email.lower(), password=None,
                 first_name=data.first_name, last_name=data.last_name, role=User.Role.CAREGIVER,
+                caregiver_relationship=data.relationship, phone_number=data.phone_number,
+                caregiver_preferred_contact=data.preferred_contact_method,
+                caregiver_preferred_language=data.preferred_language,
                 organization_id=client.organization_id, caregiver_client_id=client.pk,
                 external_admin_id=client.external_admin_id,
                 external_client_id=int(client.external_id) if client.external_id and client.external_id.isdigit() else None)
@@ -99,6 +151,86 @@ def create_caregiver(request, client_id: int, data: CaregiverCreateInput):
         raise HttpError(409, 'An account with this email already exists')
     send_password_set_invite(user.email, user.first_name, url, link.expires_at)
     return dict(id=user.pk, name=user.full_name, url=url)
+
+
+@staff_router.patch('/caregivers/{user_id}')
+def update_caregiver(request, user_id: int, data: CaregiverUpdateInput):
+    from django.conf import settings
+    from django.db import IntegrityError
+    from redis.exceptions import RedisError
+    from apps.accounts import step_up
+    from apps.accounts.auth import _redis
+    from apps.accounts.models import PasswordSetLink, PasswordResetLink
+
+    require_permission(request, 'caregivers_view')
+    require_permission(request, 'caregivers_edit')
+    if request.user.organization_id != current_org_id():
+        raise HttpError(403, 'Access denied')
+    step_up.require_step_up(request)
+    try:
+        with transaction.atomic():
+            user = _get(User.objects.select_for_update().filter(role=User.Role.CAREGIVER,
+                organization_id=current_org_id(), external_admin_id=request.user.external_admin_id,
+                caregiver_deleted_at__isnull=True), user_id, 'Caregiver')
+            client = _get(_get_accessible_clients(request).select_for_update(), data.client_id, 'Client')
+            if client.organization_id != user.organization_id or client.external_admin_id != user.external_admin_id:
+                raise HttpError(403, 'Access denied')
+            if client.external_admin_id is not None and not request.tenant.tpms_admin_ids.filter(
+                    admin_id=client.external_admin_id, is_active=True).exists():
+                raise HttpError(403, 'Access denied')
+            email = str(data.email).lower()
+            if User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists():
+                raise HttpError(409, 'An account with this email already exists')
+            external_id = int(client.external_id) if client.external_id and client.external_id.isdigit() else None
+            identity_changed = (email != user.email.lower() or client.pk != user.caregiver_client_id
+                                or external_id != user.external_client_id)
+            if identity_changed:
+                # Revoke before saving; a cache outage must leave the identity unchanged.
+                ttl = max(30 * 86400, getattr(settings, 'AUTH_SESSION_MAX_HOURS', 8) * 3600)
+                if not _redis().set(f'dcm:token:revoke_before:{user.pk}', timezone.now().timestamp(), ex=ttl):
+                    raise HttpError(503, 'Secure session invalidation is unavailable. Please retry.')
+                for model in (PasswordSetLink, PasswordResetLink):
+                    model.objects.filter(user=user, used_at__isnull=True).update(expires_at=timezone.now())
+            user.email = email
+            user.first_name = data.first_name
+            user.last_name = data.last_name
+            user.caregiver_client_id = client.pk
+            user.external_client_id = external_id
+            fields = ['email', 'first_name', 'last_name', 'caregiver_client_id', 'external_client_id', 'updated_at']
+            for input_name, model_name in (
+                ('relationship', 'caregiver_relationship'), ('phone_number', 'phone_number'),
+                ('preferred_contact_method', 'caregiver_preferred_contact'),
+                ('preferred_language', 'caregiver_preferred_language'),
+            ):
+                if input_name in data.model_fields_set:
+                    setattr(user, model_name, getattr(data, input_name))
+                    fields.append(model_name)
+            user.save(update_fields=fields)
+            _audit(request, user, 'caregiver_updated')
+    except IntegrityError:
+        raise HttpError(409, 'An account with this email already exists')
+    except RedisError:
+        raise HttpError(503, 'Secure session invalidation is unavailable. Please retry.')
+    return dict(id=user.pk, name=user.full_name, email=user.email, client_id=client.pk)
+
+
+@staff_router.delete('/caregivers/{user_id}', response={204: None})
+def delete_caregiver(request, user_id: int):
+    from apps.accounts import step_up
+    require_permission(request, 'caregivers_view')
+    require_permission(request, 'caregivers_delete')
+    if request.user.organization_id != current_org_id():
+        raise HttpError(403, 'Access denied')
+    step_up.require_step_up(request)
+    with transaction.atomic():
+        user = _get(User.objects.select_for_update().filter(role=User.Role.CAREGIVER,
+            organization_id=current_org_id(), external_admin_id=request.user.external_admin_id,
+            caregiver_deleted_at__isnull=True), user_id, 'Caregiver')
+        user.is_active = False
+        user.caregiver_deleted_at = timezone.now()
+        user.save(update_fields=['is_active', 'caregiver_deleted_at'])
+        _audit(request, user, 'caregiver_deleted')
+    return 204, None
 
 
 def _portal_client(request):

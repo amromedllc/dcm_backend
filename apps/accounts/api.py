@@ -593,12 +593,18 @@ def _verify_actor_password(user: User, password: str) -> bool:
 @router.post('/users/{user_id}/mfa/remove', response={204: None}, auth=jwt_auth)
 @audit_security('auth.mfa_remove')
 def remove_user_mfa(request, user_id: int, data: MfaRemoveRequest):
-    require_permission(request, 'admin_users_edit')
-    step_up.require_step_up(request)
     try:
         user = User.objects.get(_same_practice_q(request.user), id=user_id)
     except User.DoesNotExist:
         raise HttpError(404, 'User not found')
+    if user.role == User.Role.CAREGIVER:
+        require_permission(request, 'caregivers_view')
+        require_permission(request, 'caregivers_edit')
+        if user.organization_id != request.tenant.pk or user.external_admin_id != request.user.external_admin_id or user.caregiver_deleted_at is not None:
+            raise HttpError(404, 'User not found')
+    else:
+        require_permission(request, 'admin_users_edit')
+    step_up.require_step_up(request)
     UserMFA.objects.filter(user=user).delete()
     return 204, None
 
@@ -1204,7 +1210,7 @@ def _list_native_staffs(request, include_inactive: bool) -> list[StaffSchema]:
     bound to this admin's Organization instead of TPMS employees."""
     if request.user.organization_id is None:
         return []
-    qs = User.objects.filter(organization_id=request.user.organization_id).select_related('mfa')
+    qs = User.objects.filter(organization_id=request.user.organization_id).exclude(role=User.Role.CAREGIVER).select_related('mfa')
     if not include_inactive:
         qs = qs.filter(is_active=True)
     users = list(qs.order_by('last_name', 'first_name'))
@@ -1238,14 +1244,22 @@ def generate_password_set_link(request, user_id: int, data: PasswordSetLinkGener
     """Admin-generated one-time link so a synced provider can set their DCM
     login password, instead of relying on TherapyPMS's /ios/login. See
     PasswordSetLink for why generating a new link expires any prior one."""
-    require_permission(request, 'admin_users_edit')
-    step_up.require_step_up(request)
     try:
         user = User.objects.get(_same_practice_q(request.user), id=user_id)
     except User.DoesNotExist:
         raise HttpError(404, 'User not found')
+    if user.role == User.Role.CAREGIVER:
+        require_permission(request, 'caregivers_view')
+        require_permission(request, 'caregivers_edit')
+        if user.caregiver_deleted_at is not None:
+            raise HttpError(404, 'User not found')
+        if user.external_admin_id != request.user.external_admin_id:
+            raise HttpError(404, 'User not found')
+    else:
+        require_permission(request, 'admin_users_edit')
     if user.organization_id != request.tenant.pk:
         raise HttpError(404, 'User not found')
+    step_up.require_step_up(request)
     if data.expires_at <= timezone.now():
         raise HttpError(400, 'Expiration must be in the future')
 
@@ -1419,7 +1433,7 @@ def create_user(request, data: UserCreateRequest):
     require_permission(request, 'admin_users_edit')
     step_up.require_step_up(request)
     if data.role == User.Role.CAREGIVER:
-        return 400, ErrorResponse(detail="Create caregiver accounts from the client’s Caregiver Practice page")
+        return 400, ErrorResponse(detail="Create caregiver accounts from Admin → Caregivers")
     _assert_can_assign_role(request, data.role)
     if User.objects.filter(email=data.email).exists():
         return 400, ErrorResponse(detail='A user with this email already exists')
@@ -1438,22 +1452,33 @@ def create_user(request, data: UserCreateRequest):
 @router.patch('/users/{user_id}', response=UserSchema, auth=jwt_auth)
 @audit_security('auth.account_update')
 def update_user(request, user_id: int, data: UserUpdateRequest):
-    require_permission(request, 'admin_users_edit')
-    if any(getattr(data, field) is not None for field in ('role', 'is_active', 'mfa_required')):
-        step_up.require_step_up(request)
     try:
         user = User.objects.get(_same_practice_q(request.user), id=user_id)
     except User.DoesNotExist:
         raise HttpError(404, 'User not found')
+    if user.role == User.Role.CAREGIVER:
+        require_permission(request, 'caregivers_view')
+        require_permission(request, 'caregivers_edit')
+        if user.caregiver_deleted_at is not None:
+            raise HttpError(404, 'User not found')
+        if user.external_admin_id != request.user.external_admin_id:
+            raise HttpError(404, 'User not found')
+    else:
+        require_permission(request, 'admin_users_edit')
     if user.role == User.Role.CAREGIVER and user.organization_id != request.tenant.pk:
         raise HttpError(404, 'User not found')
+    if any(getattr(data, field) is not None for field in ('role', 'is_active', 'mfa_required')):
+        step_up.require_step_up(request)
     if data.role == User.Role.CAREGIVER or (user.role == User.Role.CAREGIVER and data.role not in (None, User.Role.CAREGIVER)):
         raise HttpError(400, 'Caregiver roles cannot be changed')
     if data.role is not None:
         _assert_can_assign_role(request, data.role)
     for field, value in data.dict(exclude_none=True).items():
         setattr(user, field, value)
-    user.save()
+    if user.role == User.Role.CAREGIVER:
+        user.save(update_fields=[*data.dict(exclude_none=True), 'updated_at'])
+    else:
+        user.save()
     return user
 
 

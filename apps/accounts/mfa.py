@@ -245,6 +245,10 @@ def user_from_mfa_token(token: str, tenant_id: int | None) -> tuple[User, int]:
         user = User.objects.get(id=int(payload['sub']), is_active=True)
     except (User.DoesNotExist, KeyError, ValueError) as exc:
         raise HttpError(401, 'Your sign-in expired. Please sign in again.') from exc
+    if user.is_caregiver:
+        from .auth import is_token_blocked
+        if user.caregiver_deleted_at is not None or is_token_blocked(payload):
+            raise HttpError(401, 'Your sign-in expired. Please sign in again.')
     return user, org_id
 
 

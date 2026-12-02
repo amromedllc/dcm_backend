@@ -57,6 +57,16 @@ class User(AbstractBaseUser, PermissionsMixin):
     external_client_id = models.BigIntegerField(null=True, blank=True, db_index=True)
     # Local client key in the user organization schema; no FK across shared/tenant schemas.
     caregiver_client_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    caregiver_deleted_at = models.DateTimeField(null=True, blank=True)
+    # Relationship describes the contact; it grants no consent or signing authority.
+    caregiver_relationship = models.CharField(max_length=20, blank=True, default='', choices=[
+        ('parent', 'Parent'), ('guardian', 'Guardian'), ('grandparent', 'Grandparent'),
+        ('sibling', 'Sibling'), ('other', 'Other'),
+    ])
+    caregiver_preferred_contact = models.CharField(max_length=10, blank=True, default='', choices=[
+        ('email', 'Email'), ('phone', 'Phone'),
+    ])
+    caregiver_preferred_language = models.CharField(max_length=64, blank=True, default='')
     # Set for native users and TPMS-linked users after login. Privileges
     # (RolePermission) are keyed by this Organization. JWT is still bound to
     # the tenant resolved at login (see accounts.auth.token_tenant_mismatch).
