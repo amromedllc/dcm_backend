@@ -34,6 +34,17 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## rate-target-countdown-session-timer | 2026-12-02 | Countdown and session-linked timers for Rate targets
+Version: v2.55.0
+Status: Draft
+
+**New Features**
+- Rate targets can now use a **Countdown** timer that counts down from a configured length and automatically ends the observation window when it reaches zero, instead of only counting up.
+- Rate targets can also use **Link to Session Timer**, which ties the observation window to the whole session's elapsed time, so there's no separate Start/Stop step — tallying is available for the full session.
+
+**Improvements**
+- When a Rate target's timer type is set to Countdown, the target editor now asks for a countdown length (in seconds) and requires it before saving.
+
 ## bulk-edit-clients | 2026-12-02 | Bulk edit clients from the Clients page
 Version: v2.54.0
 Status: Draft
