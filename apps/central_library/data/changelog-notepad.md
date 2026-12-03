@@ -34,6 +34,23 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## trial-graphs-session-analytics | 2026-12-03 | Trial graphs and session-level analytics
+Version: v2.56.0
+Status: Draft
+
+**New Features**
+- Client Analytics adds a **Trial by Trial** view, including recorded prompts and response scores in graph tooltips.
+- Compare trial graphs across selected programs for the same client, and retain the selection in saved insights.
+- Frequency, duration and rate graphs can now show separate points for each session.
+
+**Fixed Issues**
+- Analytics settings dropdowns open upward when needed and stay within the visible screen on smaller displays.
+- Minimum-trial filtering checks each target or step within a session before combining dates and sessions.
+- Trial graphs use saved session scoring settings where available, preserving historical accuracy after prompting-template changes. Older records without saved settings retain the legacy fallback.
+
+**Improvements**
+- Average prompt support is clearly distinguished from prompt-fading success rate.
+
 ## rate-target-countdown-session-timer | 2026-12-02 | Countdown and session-linked timers for Rate targets
 Version: v2.55.0
 Status: Draft
