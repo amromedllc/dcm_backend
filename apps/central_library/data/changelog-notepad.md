@@ -34,6 +34,69 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## external-session-notes-client-list | 2026-12-04 | External session notes in client Notes
+Version: v2.57.0
+Status: Draft
+
+**Fixed Issues**
+- Client Notes includes external session forms opened through the recording panel, with their form source and a direct View form link instead of an empty native note editor.
+- Note dates and table rows are informational; use the explicit View note or View form action in the separate Actions column to open a note.
+- View form retrieves saved Old Form Builder links directly from the session’s completed-form list, including when no URL was stored locally. Lookup failures provide a retry action.
+- Opening an external form refreshes the Notes list. Bare unused tracking records remain hidden; opening a form does not mark it completed or submitted.
+
+## workspace-ui-stage-five | 2026-12-04 | Settings and organization UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Program settings use horizontally scrollable section controls, larger search and add actions, and clearer keyboard focus states.
+- Staff and caregiver screens group account summaries and list controls in consistent panels.
+- User Privileges uses compact section navigation and clearer keyboard focus and saving-state accessibility, retaining existing access rules.
+
+## workspace-ui-stage-four | 2026-12-04 | Notes, documents, and reports UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Notes provide clearer status filters, horizontal table scrolling on smaller screens, and keyboard-accessible note links.
+- Documents group search and filters in a consistent panel and provide larger mobile category, folder, and status controls.
+- Report actions and date-range controls wrap on narrow screens. Save status is announced to assistive technology; printable report formatting is retained.
+
+## workspace-ui-stage-three | 2026-12-04 | Programs, sessions, and analytics UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Programs use larger search and primary action controls, with clearer keyboard focus and an accessible archived-list button.
+- Sessions use clearer summary labels, consistent panel styling, and larger status, date-range, view, and recording controls.
+- Analytics adds a page heading, larger program selectors, and wrapping recorded/replay view controls for smaller screens.
+
+## workspace-ui-stage-two | 2026-12-04 | Dashboard and client workspace UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Dashboard summaries use a calmer layout, clearer action buttons, and readable metric labels on smaller screens.
+- The client list groups search and status filters together, displays the matching client count, and provides larger filter controls with keyboard focus indicators.
+- Client workspaces show a larger identity header and horizontally scrollable navigation with clearer active and keyboard focus states.
+
+## workspace-ui-foundation-stage-one | 2026-12-04 | Workspace UI foundation
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- First-stage workspace UI refresh adds a simpler sidebar, clearer active navigation and page headings, and a consistent global search field while retaining the Progressly brand and light/dark themes.
+- Shared buttons, inputs and selects provide larger mobile touch targets, with compact desktop sizing retained.
+- Secondary captions have stronger contrast. Keyboard users can skip directly to page content; navigation groups expose their expanded state and active links identify the current page.
+- Shared form controls expose invalid and loading states to assistive technology.
+
+## changelog-full-width-layout | 2026-12-04 | Wider What's New page
+Version: v2.56.1
+Status: Draft
+
+**Fixed Issues**
+- The What's New page uses the available content width, removing large empty margins beside the header, filters and release timeline while retaining responsive page padding.
+
 ## trial-graphs-session-analytics | 2026-12-03 | Trial graphs and session-level analytics
 Version: v2.56.0
 Status: Draft

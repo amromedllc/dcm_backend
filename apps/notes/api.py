@@ -250,12 +250,12 @@ def list_notes(
     date_to: date | None = None,
 ):
     _require_notes_read(request)
-    # Exclude bare tracking rows _get_or_create_note creates the first time a
-    # staff member starts a DocuSeal/Old-Form-Builder session note — they have
-    # no template, no DocuSeal template, and no authored body, so they aren't
-    # a real note and shouldn't show up as a generic "Note / Draft" entry
-    # alongside ones the staff member actually wrote.
-    qs = LessonNote.objects.exclude(template_id__isnull=True, docuseal_template_id__isnull=True, body={})
+    # Keep external session forms visible once opened, while hiding genuinely
+    # empty tracking rows. Opening a form does not establish completion.
+    qs = LessonNote.objects.exclude(
+        template_id__isnull=True, docuseal_template_id__isnull=True,
+        body={}, old_form_opened_at__isnull=True,
+    )
 
     if request.user.role == 'staff':
         qs = qs.filter(staff_id=request.user.id)
@@ -273,6 +273,8 @@ def list_notes(
     if date_to:
         qs = qs.filter(note_date__lte=date_to)
 
+    from apps.integrations.docuseal import build_submission_url
+
     result = []
     for note in qs.select_related('staff', 'template').prefetch_related('signatures'):
         staff = note.staff
@@ -284,7 +286,9 @@ def list_notes(
             'staff_id': note.staff_id,
             'staff_name': staff_name or (staff.email if staff else None),
             'template_id': note.template_id,
-            'template_name': note.template.name if note.template else None,
+            'template_name': note.template.name if note.template else (note.old_form_name or ('Session note (DocuSeal)' if note.docuseal_template_id else None)),
+            'form_url': (build_submission_url(note.docuseal_slug) if note.docuseal_slug else note.old_form_url or None),
+            'source': ('native' if note.template_id or note.body else 'docuseal' if note.docuseal_template_id else 'old_form_builder' if note.old_form_opened_at else 'native'),
             'note_date': note.note_date,
             'status': note.status,
             'submitted_at': note.submitted_at,
