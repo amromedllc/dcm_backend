@@ -257,7 +257,7 @@ def get_trial_data_by_day(
 
     base_fields = [
         'recorded_at__date', 'target_id', 'target_name', 'response_score',
-        'sub_item_key', 'session_run_id', 'prompt_level_label',
+        'sub_item_key', 'session_run_id', 'prompt_level_label', 'hinted_prompt_level_label',
         'session_run__started_at', 'value_seconds', 'id', 'trial_number', 'recorded_at',
     ]
     qs = TrialEvent.objects.filter(
@@ -292,7 +292,7 @@ def get_trial_data_by_day(
     sub_names = _submodule_name_map(sub_ids)
     child_series = _sub_item_series(target_ids) if group_by == 'target' else {}
 
-    from .trial_scoring import snapshot_targets, trial_configuration, eligible_trials
+    from .trial_scoring import snapshot_targets, trial_configuration, eligible_trials, trial_outcomes
     frozen_targets = {sid: snapshot_targets(getattr(session, 'program_snapshot', {}))
                       for sid, session in sessions.items()}
     configurations = {}
@@ -319,9 +319,13 @@ def get_trial_data_by_day(
     grouped: dict[tuple, dict] = defaultdict(lambda: {
         'total': 0, 'correct': 0, 'name': '', 'parent_target_id': None, 'session_ids': set(),
         'prompt_rank_sum': 0.0, 'prompt_rank_count': 0, 'durations': [], 'measurement': 'percent_correct',
+        'rating_sum': 0.0, 'rating_count': 0, 'prompt_success_count': 0, 'prompt_scored_count': 0,
     })
     for event in raw:
-        if group_by == 'prompt_level':
+        if group_by == 'hinted_prompt_level':
+            series_id = event.get('hinted_prompt_level_label') or 'Hint not recorded'
+            series_name = series_id
+        elif group_by == 'prompt_level':
             series_id: int | str = event['prompt_level_label'] or 'Unscored'
             series_name = series_id
         elif group_by == 'user':
@@ -350,13 +354,18 @@ def get_trial_data_by_day(
 
         configuration = configurations[id(event)]
         measurement = configuration['measurement']
-        if group_by != 'target':
-            measurement = 'percent_correct'
 
         bucket = event['session_run_id'] if x_axis == 'session' else event['recorded_at__date']
         if x_axis == 'trial':
             bucket = event['id']
         key = (bucket, series_id, measurement)
+        rating, prompt_success = trial_outcomes(configuration, event)
+        if rating is not None:
+            grouped[key]['rating_sum'] += rating
+            grouped[key]['rating_count'] += 1
+        if prompt_success is not None:
+            grouped[key]['prompt_scored_count'] += 1
+            grouped[key]['prompt_success_count'] += int(prompt_success)
         grouped[key]['measurement'] = measurement
         if event['value_seconds'] is not None:
             grouped[key]['durations'].append(event['value_seconds'])
@@ -371,6 +380,7 @@ def get_trial_data_by_day(
         grouped[key]['recorded_at'] = event.get('recorded_at')
         grouped[key]['response_score'] = event['response_score']
         grouped[key]['prompt_level_label'] = event.get('prompt_level_label')
+        grouped[key]['hinted_prompt_level_label'] = event.get('hinted_prompt_level_label')
         max_score = configuration['success_score']
         is_correct = (
             event['response_score'] >= max_score if max_score is not None
@@ -430,11 +440,14 @@ def get_trial_data_by_day(
             'date': point_date,
             'observation_seconds': observation_seconds,
             'observation_windows': observation_windows,
+            'hinted_prompt_level_label': data['hinted_prompt_level_label'] if x_axis == 'trial' else None,
             'response_score': data['response_score'] if x_axis == 'trial' else None,
             'prompt_level_label': data['prompt_level_label'] if x_axis == 'trial' else None,
             'trial_id': data['trial_id'] if x_axis == 'trial' else None,
             'trial_number': data['trial_number'] if x_axis == 'trial' else None,
             'recorded_at': data['recorded_at'] if x_axis == 'trial' else None,
+            'rating_sum': data['rating_sum'], 'rating_count': data['rating_count'],
+            'prompt_success_count': data['prompt_success_count'], 'prompt_scored_count': data['prompt_scored_count'],
             'measurement': data['measurement'],
             'duration_count': len(data['durations']),
             'total_duration_seconds': sum(data['durations']),

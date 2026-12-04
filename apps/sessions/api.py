@@ -1192,6 +1192,20 @@ def list_trials(request, session_id: int):
     return list(TrialEvent.objects.filter(session_run_id=session_id))
 
 
+def _validate_trial_hint(session, payload):
+    hint = payload.get('hinted_prompt_level_label')
+    if hint is None:
+        return
+    from apps.analytics.trial_scoring import snapshot_targets, trial_configuration
+    target = snapshot_targets(session.program_snapshot).get(payload['target_id'])
+    if target is None:
+        raise HttpError(422, 'Hinted prompt target is not in this session snapshot')
+    config = trial_configuration(target, payload.get('sub_item_key', ''),
+                                 measurement='percent_correct', success_score=None, prompt_ranks={})
+    if config['fading_hint_mode'] not in {'across_trials', 'across_sessions'} or hint not in config['prompt_ranks']:
+        raise HttpError(422, 'Hinted prompt must belong to this session’s frozen fading template')
+
+
 def _get_or_create_trial(session_id, payload):
     client_id = payload.get('client_event_id')
     if not client_id:
@@ -1214,6 +1228,7 @@ def _get_or_create_trial(session_id, payload):
 def add_trial(request, session_id: int, data: TrialEventCreateRequest, reason: str = ''):
     session, closed = _session_for_data_change(request, session_id, reason)
     payload = data.dict()
+    _validate_trial_hint(session, payload)
     payload['recorded_at'] = _clamp_to_manual_window(session, payload['recorded_at'])
     trial, created = _get_or_create_trial(session_id, payload)
     if closed and created:
@@ -1591,10 +1606,11 @@ def sync_session(request, session_id: int, data: SessionSyncPayload):
 
     trials_created = 0
     for t in data.trials:
+        _validate_trial_hint(session, t.dict())
         if t.client_event_id:
             _, created = _get_or_create_trial(session_id, t.dict())
         else:
-            _, created = TrialEvent.objects.get_or_create(
+            trial, created = TrialEvent.objects.get_or_create(
                 session_run_id=session_id,
                 target_id=t.target_id,
                 trial_number=t.trial_number,
@@ -1603,11 +1619,14 @@ def sync_session(request, session_id: int, data: SessionSyncPayload):
                     'target_name': t.target_name,
                     'response_score': t.response_score,
                     'prompt_level_label': t.prompt_level_label,
+                    'hinted_prompt_level_label': t.hinted_prompt_level_label,
                     'value_seconds': t.value_seconds,
                     'recorded_at': t.recorded_at,
                     'staff_notes': t.staff_notes,
                 },
             )
+            if not created and t.hinted_prompt_level_label is not None and trial.hinted_prompt_level_label != t.hinted_prompt_level_label:
+                raise HttpError(409, 'This trial already has different hinted prompt data. The original entry was preserved.')
         if created:
             trials_created += 1
 

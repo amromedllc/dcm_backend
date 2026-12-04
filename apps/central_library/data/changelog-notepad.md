@@ -39,6 +39,8 @@ Version: v2.56.0
 Status: Draft
 
 **New Features**
+- Client Analytics includes **Session replay & live**: select a saved session or **All sessions in selected period**, then a target or step. Watch synced observations refresh every three seconds or replay recorded events. Each session retains its own calculation and data path; different recorded measurements can be selected separately. Replay is read-only and does not generate sample data.
+- Analytics adds **Average Rating**, **Recorded Rating**, **Prompt Success Rate**, and grouping by **Hinted Prompt Level**. New web and mobile trial recordings preserve the displayed suggested prompt through offline sync; older trials without hints remain unknown.
 - Client Analytics adds a **Trial by Trial** view, including recorded prompts and response scores in graph tooltips.
 - Compare trial graphs across selected programs for the same client, and retain the selection in saved insights.
 - Frequency, duration and rate graphs can now show separate points for each session.
@@ -49,7 +51,11 @@ Status: Draft
 - Trial graphs use saved session scoring settings where available, preserving historical accuracy after prompting-template changes. Older records without saved settings retain the legacy fallback.
 
 **Improvements**
-- Average prompt support is clearly distinguished from prompt-fading success rate.
+- Client Analytics opens directly to graphs and filters, without program editing controls, target cards, or the target snapshot table.
+- Average prompt support is clearly distinguished from prompt-fading success rate. Graph and replay formulas explain intervals, task steps, frequency, rate, duration and rating separately.
+<!-- developer-fix -->
+- Requires additive migration dcm_sessions.0025_trialevent_hinted_prompt_level_label before using the updated application. Flutter upgrades its local outbox schema additively to version 5. No historical hints are backfilled.
+<!-- /developer-fix -->
 
 ## rate-target-countdown-session-timer | 2026-12-02 | Countdown and session-linked timers for Rate targets
 Version: v2.55.0

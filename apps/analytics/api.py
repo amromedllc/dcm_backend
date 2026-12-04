@@ -27,6 +27,7 @@ from .services import (
     get_program_mastery_criteria_detail, get_client_progress_report, get_client_progress_overview,
     compute_program_baseline, get_duration_occurrences, get_assessment_summary,
 )
+from .schemas import AnalyticsReplaySchema
 
 router = Router(auth=partner_auth)
 
@@ -160,10 +161,34 @@ def _clear_default_saved_insights(view: SavedInsightGraph, request):
 # Trial graph data
 # ---------------------------------------------------------------------------
 
-_VALID_GROUP_BY = {'target', 'prompt_level', 'user', 'module', 'submodule'}
+_VALID_GROUP_BY = {'hinted_prompt_level', 'target', 'prompt_level', 'user', 'module', 'submodule'}
 _VALID_TRIAL_X_AXIS = {'daily', 'session', 'trial'}
 _VALID_ABC_GROUP_BY = {'antecedent', 'behavior', 'consequence', 'setting'}
 _VALID_ASSESSMENT_GROUP_BY = {'assessment', 'domain', 'metric'}
+
+
+@router.get('/analytics/programs/{program_id}/replay', response=AnalyticsReplaySchema)
+@with_user_timezone
+def program_replay(request, program_id: int, date_from: date | None = None,
+                   date_to: date | None = None, session_id: int | None = None,
+                   target_id: int | None = None, sub_item_key: str = '',
+                   all_sessions: bool = False, measurement: str | None = None, y_metric: str = 'configured'):
+    """Recorded session events and progressive graph calculations; never writes data."""
+    _require_analytics_read(request)
+    from apps.programs.api import _get_program_or_404
+    from .replay import get_program_replay
+    program = _get_program_or_404(request, program_id)
+    if program.external_client_id is None:
+        raise HttpError(404, 'Client program not found')
+    if all_sessions and session_id is not None:
+        raise HttpError(400, 'Choose either all sessions or a single session')
+    if y_metric not in {'configured', 'avg_rating', 'rating', 'prompt_success'}:
+        raise HttpError(400, 'Invalid replay metric')
+    frm, to = _resolve_dates(date_from, date_to)
+    if frm > to or (to - frm).days > 366:
+        raise HttpError(400, 'Choose a date range of at most 367 days')
+    return get_program_replay(program, frm, to, session_id, target_id, sub_item_key,
+                              all_sessions=all_sessions, measurement=measurement, y_metric=y_metric)
 
 
 @router.get('/analytics/programs/{program_id}/trials', response=list[TrialDataPointSchema])
