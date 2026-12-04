@@ -34,6 +34,21 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## docuseal-caregiver-form-signatures | 2026-12-04 | Caregiver signatures for New Form Builder
+Version: v2.58.0
+Status: Draft
+
+**New Features**
+- New Form Builder notes offer an optional Caregiver signature workflow. Prepare the completed form directly from DocuSeal, review the private PDF, then approve and request a signature without a manual upload.
+- Caregivers can review approved saved forms and sign them with their typed name and explicit consent in Portal Notes. In-app notifications link to the Notes page.
+- Signatures remain attached to a fixed document version. Updated PDFs require a new approval and signature; earlier signed versions remain available.
+
+**Improvements**
+- DocuSeal rows show the latest caregiver signature status separately from the native note lifecycle. Existing View form, native notes and Old Form Builder flows remain available.
+<!-- developer-fix -->
+- Apply tenant migrations notes.0013 and caregiver_portal.0003 before the updated application. Private persistent client-document storage is required. Only direct PDF responses up to 20 MB are supported; live provider behavior and PostgreSQL concurrency need deployment-environment verification.
+<!-- /developer-fix -->
+
 ## external-session-notes-client-list | 2026-12-04 | External session notes in client Notes
 Version: v2.57.0
 Status: Draft

@@ -72,6 +72,7 @@ class CaregiverNotification(TenantAwareModel):
         PRACTICE_REVISED = 'practice_revised', 'Home practice revised'
         PRACTICE_REVIEWED = 'practice_reviewed', 'Practice report reviewed'
         APPOINTMENT_REMINDER = 'appointment_reminder', 'Appointment reminder'
+        FORM_SIGNATURE_REQUESTED = 'form_signature_requested', 'Form signature requested'
 
     client = models.ForeignKey('clients.Client', on_delete=models.PROTECT)
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,

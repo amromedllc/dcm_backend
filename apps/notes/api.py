@@ -58,9 +58,12 @@ def _require_template_read(request) -> None:
     _require_any_permission(request, ('templates_view', 'notes_view', 'client_notes', 'notes_create', 'notes_edit'))
 
 
-def _get_note_or_404(note_id: int) -> LessonNote:
+def _get_note_or_404(note_id: int, *, lock: bool = False) -> LessonNote:
     try:
-        return LessonNote.objects.select_related('template').prefetch_related('signatures').get(id=note_id)
+        qs = LessonNote.objects.select_related('template').prefetch_related('signatures')
+        if lock:
+            qs = qs.select_for_update(of=('self',))
+        return qs.get(id=note_id)
     except LessonNote.DoesNotExist:
         raise HttpError(404, 'Note not found')
 
@@ -276,10 +279,13 @@ def list_notes(
     from apps.integrations.docuseal import build_submission_url
 
     result = []
-    for note in qs.select_related('staff', 'template').prefetch_related('signatures'):
+    for note in qs.select_related('staff', 'template').prefetch_related('signatures', 'form_snapshots__signatures'):
         staff = note.staff
         staff_name = f'{staff.first_name} {staff.last_name}'.strip() if staff else None
+        snapshot = next(iter(note.form_snapshots.all()), None)
+        form_status = ('signed' if snapshot.signatures.all() else 'awaiting_signature' if snapshot.approved_at else 'pending_approval') if snapshot else None
         result.append({
+            'caregiver_form_status': form_status,
             'id': note.id,
             'client_id': note.client_id,
             'session_run_id': note.session_run_id,
@@ -361,10 +367,13 @@ def get_note(request, note_id: int):
 
 
 @router.patch('/notes/{note_id}', response=LessonNoteSchema)
+@transaction.atomic
 def update_note(request, note_id: int, data: NoteUpdateRequest):
     require_permission(request, 'notes_edit')
-    note = _get_note_or_404(note_id)
+    note = _get_note_or_404(note_id, lock=True)
     _assert_note_access(note, request)
+    if note.form_snapshots.exists():
+        raise HttpError(409, 'This note has preserved form versions. Prepare an updated form version instead.')
     if not note.is_editable:
         raise HttpError(409, f'Note is {note.status} and cannot be edited')
     for field, value in data.dict(exclude_none=True).items():
@@ -375,10 +384,13 @@ def update_note(request, note_id: int, data: NoteUpdateRequest):
 
 
 @router.delete('/notes/{note_id}', response={204: None})
+@transaction.atomic
 def delete_note(request, note_id: int):
     require_permission(request, 'notes_delete')
-    note = _get_note_or_404(note_id)
+    note = _get_note_or_404(note_id, lock=True)
     _assert_note_access(note, request)
+    if note.form_snapshots.exists():
+        raise HttpError(409, 'Notes with preserved form versions cannot be deleted')
     if note.status not in (LessonNote.Status.DRAFT, LessonNote.Status.REJECTED):
         raise HttpError(409, 'Only draft or rejected notes can be deleted')
     note.delete()

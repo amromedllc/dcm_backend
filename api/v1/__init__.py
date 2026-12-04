@@ -15,6 +15,7 @@ from apps.programs.instruction_api import router as instruction_updates_router
 from apps.sessions.api import router as sessions_router
 from apps.sessions.supervision_api import router as supervision_router
 from apps.notes.api import router as notes_router
+from apps.notes.form_signatures import staff_router as form_signature_router, portal_router as portal_form_signature_router
 from apps.behavior_plans.api import router as behavior_plans_router
 from apps.caregiver_portal.api import router as caregiver_portal_router
 from apps.caregiver_portal.notification_api import router as caregiver_notification_router
@@ -86,6 +87,8 @@ api.add_router('/clients', client_documents_router, tags=['Client Documents'])
 api.add_router('/', programs_router, tags=['Programs'])
 api.add_router('/', sessions_router, tags=['Sessions'])
 api.add_router('/', notes_router, tags=['Notes'])
+api.add_router('/', form_signature_router, tags=['Form Signatures'])
+api.add_router('/portal/form-signatures', portal_form_signature_router, tags=['Caregiver Form Signatures'])
 api.add_router('/', behavior_plans_router, tags=['Behavior Plans'])
 api.add_router('/portal/notifications', caregiver_notification_router, tags=['Caregiver Notifications'])
 api.add_router('/portal', caregiver_portal_router, tags=['Caregiver Portal'])

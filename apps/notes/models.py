@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.db import models
 from shared.models import OrganizationScopedMixin, TenantAwareModel
+from apps.clients.document_storage import get_document_storage
+from .form_storage import form_snapshot_path
 
 
 class NoteTemplate(TenantAwareModel):
@@ -210,6 +212,9 @@ class NoteSignature(OrganizationScopedMixin):
         on_delete=models.CASCADE,
         related_name='signatures',
     )
+    form_snapshot = models.ForeignKey(
+        'notes.NoteFormSnapshot', null=True, blank=True, on_delete=models.PROTECT, related_name='signatures',
+    )
     signer_id = models.IntegerField(db_index=True)
     signer_name = models.CharField(max_length=200)
     signer_role = models.CharField(max_length=50)
@@ -218,12 +223,50 @@ class NoteSignature(OrganizationScopedMixin):
     signed_at = models.DateTimeField(auto_now_add=True)
     ip_address_hash = models.CharField(max_length=64, blank=True)
 
+    _org_scoped_fk_fields = ('note', 'form_snapshot')
+
     def _derive_organization_id(self) -> int | None:
         return self.note.organization_id
+
+    def save(self, *args, **kwargs):
+        if self.form_snapshot_id and self.form_snapshot.note_id != self.note_id:
+            from django.core.exceptions import ValidationError
+            raise ValidationError('A form signature must belong to the same note as its snapshot')
+        super().save(*args, **kwargs)
 
     class Meta:
         app_label = 'notes'
         ordering = ['signed_at']
+        constraints = [models.UniqueConstraint(fields=['form_snapshot'], condition=models.Q(form_snapshot__isnull=False), name='one_caregiver_per_form_snapshot')]
 
     def __str__(self) -> str:
         return f'{self.signer_name} [{self.signature_type}] @ {self.signed_at:%Y-%m-%d %H:%M}'
+
+
+class NoteFormSnapshot(TenantAwareModel):
+    """An immutable PDF version; approval and signature reference these exact bytes."""
+    note = models.ForeignKey(LessonNote, on_delete=models.PROTECT, related_name='form_snapshots')
+    version = models.PositiveIntegerField()
+    file = models.FileField(upload_to=form_snapshot_path, storage=get_document_storage, max_length=500)
+    sha256 = models.CharField(max_length=64)
+    size_bytes = models.PositiveIntegerField()
+    source_submitter_id = models.BigIntegerField()
+    approved_by_id = models.IntegerField(null=True, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    _org_scoped_fk_fields = ('note',)
+
+    def _derive_organization_id(self):
+        return self.note.organization_id
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            from django.core.exceptions import ValidationError
+            immutable = ('note_id', 'version', 'sha256', 'size_bytes', 'source_submitter_id', 'file')
+            before = type(self).objects.filter(pk=self.pk).values(*immutable).first()
+            if before and any(before[key] != (self.file.name if key == 'file' else getattr(self, key)) for key in immutable):
+                raise ValidationError('Saved form evidence is immutable; prepare a new version instead')
+        super().save(*args, **kwargs)
+
+    class Meta:
+        ordering = ['-version']
+        constraints = [models.UniqueConstraint(fields=['note', 'version'], name='unique_note_form_version')]
