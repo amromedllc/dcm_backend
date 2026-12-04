@@ -8,7 +8,7 @@ from ninja import Router, Form, File
 from ninja.files import UploadedFile
 from ninja.errors import HttpError
 
-from apps.accounts.auth import partner_auth
+from apps.accounts.auth import partner_auth, jwt_auth
 from apps.accounts.models import User
 from apps.accounts.permissions import require_any_permission, require_permission
 from apps.clients.id_aliases import client_identifier_aliases
@@ -194,6 +194,39 @@ def _accessible_external_client_ids(request) -> set[int]:
             except (TypeError, ValueError):
                 pass
     return ids
+
+
+def _client_recording_assigned(request, client, *, lock=False):
+    if request.user.role == 'admin':
+        return True
+    if request.user.role not in ('staff', 'supervisor'):
+        return False
+    from apps.clients.models import ClientStaffAssignment
+    qs = ClientStaffAssignment.objects.filter(client=client, user=request.user, is_active=True)
+    if lock:
+        qs = qs.select_for_update()
+    return qs.first() is not None
+
+
+def _require_client_recording_assignment(request, client):
+    if not _client_recording_assigned(request, client, lock=True):
+        raise HttpError(403, 'You must be assigned to this client in Manage Users before starting a session')
+
+
+@router.get('/clients/{client_id}/recording-access', auth=jwt_auth)
+def client_recording_access(request, client_id: int):
+    _require_session_read(request)
+    from apps.clients.api import _get_client_or_404
+    from apps.accounts.permissions import resolve_permission_organization, user_has_permission
+    client = _get_client_or_404(request, client_id)
+    assigned = _client_recording_assigned(request, client)
+    organization = resolve_permission_organization(request)
+    can_create = user_has_permission(request.user, organization, 'sessions_create')
+    return dict(
+        can_start=assigned and can_create and user_has_permission(request.user, organization, 'session_start'),
+        can_enter_manual=assigned and can_create and user_has_permission(request.user, organization, 'sessions_manual_entry'),
+        reason=None if assigned else 'Ask an administrator to assign you to this client in Manage Users.',
+    )
 
 
 def _get_session_or_404(session_id: int, request) -> SessionRun:
@@ -875,14 +908,16 @@ def start_session(request, data: SessionStartRequest):
     from apps.clients.models import Client
     clients = Client.objects.select_for_update()
     locked_client = clients.filter(id=data.client_id).first() or clients.filter(external_id=str(data.client_id)).first()
-    if locked_client is None:
+    from apps.clients.api import _get_accessible_clients
+    if locked_client is None or not _get_accessible_clients(request).filter(pk=locked_client.pk).exists():
         raise HttpError(404, 'Client not found')
+    _require_client_recording_assignment(request, locked_client)
     external_lookup = str(data.external_appointment_id or '').strip()
     appt = (
         Appointment.objects.filter(external_id=external_lookup).select_related('lesson').first()
         if external_lookup else _find_appointment(data.appointment_id)
     ) if (data.appointment_id or external_lookup) else None
-    if appt and (appt.external_client_id not in client_identifier_aliases(data.client_id) or (request.user.role == 'staff' and appt.staff_id != request.user.id)):
+    if appt and appt.external_client_id not in client_identifier_aliases(data.client_id):
         raise HttpError(404, 'Appointment not found for this client')
     lesson_obj = resolve_session_lesson(
         data.client_id, explicit_lesson_id=data.lesson_id, appointment=appt, use_default=not data.manual,
@@ -967,6 +1002,13 @@ def start_group_session(request, data: GroupSessionStartRequest):
 
     from django.db import transaction
     with transaction.atomic():
+        from apps.clients.api import _get_accessible_clients
+        clients = _get_accessible_clients(request).select_for_update()
+        for client_id in sorted(client_ids):
+            client = clients.filter(pk=client_id).first() or clients.filter(external_id=str(client_id)).first()
+            if client is None:
+                raise HttpError(404, 'Client not found')
+            _require_client_recording_assignment(request, client)
         group = GroupSession.objects.create(
             staff=request.user,
             title=data.title,

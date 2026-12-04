@@ -34,6 +34,15 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## client-assignment-session-start | 2026-12-04 | Start sessions using client assignments
+Version: v2.58.1
+Status: Draft
+
+**Fixed Issues**
+- Staff and supervisors assigned to a client through Manage Users can start that client’s sessions even when the scheduled provider differs or is missing. The appointment’s provider remains unchanged; the actual recording user is retained on the session.
+- Session start now uses active client assignment with recording permissions, including quick-start, manual-entry and group sessions. Unassigned supervisors cannot start recordings merely because they can view a client.
+- Client Sessions controls show the same access decision as the backend, and native client schedules include appointments that assigned staff may cover. Existing recording ownership and appointment-edit permissions remain in place.
+
 ## docuseal-caregiver-form-signatures | 2026-12-04 | Caregiver signatures for New Form Builder
 Version: v2.58.0
 Status: Draft

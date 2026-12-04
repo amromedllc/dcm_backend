@@ -1172,8 +1172,8 @@ def _list_native_client_sessions(
     qs = DcmAppointment.objects.filter(external_client_id=client.id).annotate(
         assigned_program_count=Count('lesson__lesson_programs', distinct=True),
     )
-    if request.user.role not in ('admin', 'supervisor'):
-        qs = qs.filter(staff_id=request.user.id)
+    # Client access was checked by the caller; scheduled-provider ownership
+    # must not hide appointments from assigned staff covering this client.
     if status:
         qs = qs.filter(status=status)
     if from_date:
@@ -1209,18 +1209,12 @@ def list_client_sessions(
     from the same day. Matching on external_client_id directly is also
     simpler: no dependency on Appointment.staff being resolved at all.)
 
-    Access is scoped the same way _get_client_or_404/_get_accessible_clients
-    scopes everything else in this app: any TPMS-linked staff can reach any
-    client's schedule within their own practice (external_admin_id) — see
-    _get_accessible_clients's "TPMS-linked staff — practice-scoped" branch.
-    There is deliberately no extra "only your own assigned clients"
-    restriction here on top of that: staff routinely need to view/assign
-    programs on a colleague's sessions (e.g. covering another provider's
-    client), and an earlier version of this endpoint added an analogous
-    provider-ownership restriction, which silently emptied the list for
-    exactly that legitimate case instead of raising an error — a
-    program-assign call would succeed, but the very next refetch of this
-    endpoint (to show it) came back empty.
+    Client access uses _get_accessible_clients: staff must be actively assigned
+    to the client and remain inside their facility. Supervisors/admins retain
+    their existing practice-scoped viewing access. All appointments for that
+    accessible client are visible; scheduled-provider ownership is separate
+    from client assignment. Session start checks active client assignments
+    for both staff and supervisors, plus the recording permissions.
     """
     from django.db.models import Count as _Count
     from apps.sessions.models import Appointment as DcmAppointment
