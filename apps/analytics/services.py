@@ -230,6 +230,7 @@ def get_trial_data_by_day(
     date_to: date,
     group_by: str = 'target',
     x_axis: str = 'daily',
+    min_trials: int = 1,
 ) -> list[TrialDataPoint]:
     """
     Returns daily trial accuracy between two dates, one series per day+group.
@@ -257,7 +258,7 @@ def get_trial_data_by_day(
     base_fields = [
         'recorded_at__date', 'target_id', 'target_name', 'response_score',
         'sub_item_key', 'session_run_id', 'prompt_level_label',
-        'session_run__started_at', 'value_seconds',
+        'session_run__started_at', 'value_seconds', 'id', 'trial_number', 'recorded_at',
     ]
     qs = TrialEvent.objects.filter(
         target_id__in=target_ids,
@@ -273,7 +274,7 @@ def get_trial_data_by_day(
     sessions = {
         session.id: session
         for session in SessionRun.objects.filter(id__in=session_ids).only(
-            'id', 'started_at', 'ended_at', 'submitted_at', 'reviewed_at',
+            'id', 'started_at', 'ended_at', 'submitted_at', 'reviewed_at', 'program_snapshot',
         )
     }
     session_seconds = {
@@ -290,6 +291,30 @@ def get_trial_data_by_day(
     mod_names = _module_name_map(mod_ids)
     sub_names = _submodule_name_map(sub_ids)
     child_series = _sub_item_series(target_ids) if group_by == 'target' else {}
+
+    from .trial_scoring import snapshot_targets, trial_configuration, eligible_trials
+    frozen_targets = {sid: snapshot_targets(getattr(session, 'program_snapshot', {}))
+                      for sid, session in sessions.items()}
+    configurations = {}
+    for event in raw:
+        tid = event['target_id']
+        child = child_series.get((tid, event.get('sub_item_key') or ''))
+        configurations[id(event)] = trial_configuration(
+            frozen_targets.get(event['session_run_id'], {}).get(tid),
+            event.get('sub_item_key') or '',
+            measurement=child['measurement'] if child else target_meta.get(tid, {}).get('measurement', 'percent_correct'),
+            success_score=child['success_score'] if child and child['success_score'] is not None else max_scores.get(tid),
+            prompt_ranks=prompt_ranks.get(tid, {}),
+        )
+    session_counts = None
+    if min_trials > 1:
+        from django.db.models import Count
+        session_counts = {
+            (row['session_run_id'], row['target_id'], row['sub_item_key']): row['total']
+            for row in TrialEvent.objects.filter(target_id__in=target_ids, session_run_id__in=session_ids)
+            .values('session_run_id', 'target_id', 'sub_item_key').annotate(total=Count('id'))
+        }
+    raw = eligible_trials(raw, configurations, min_trials, session_counts)
 
     grouped: dict[tuple, dict] = defaultdict(lambda: {
         'total': 0, 'correct': 0, 'name': '', 'parent_target_id': None, 'session_ids': set(),
@@ -315,20 +340,23 @@ def get_trial_data_by_day(
             series_name = sub_names.get(submodule_id) if submodule_id else 'Unassigned Submodule'
         else:
             child = child_series.get((event['target_id'], event.get('sub_item_key') or ''))
-            series_id = child['series_id'] if child else event['target_id']
-            series_name = child['name'] if child else event['target_name']
+            frozen_target = frozen_targets.get(event['session_run_id'], {}).get(event['target_id'], {})
+            frozen_child = next((item for item in frozen_target.get('sub_items', [])
+                                 if item.get('key') == event.get('sub_item_key') and event.get('sub_item_key')), None)
+            series_id = child['series_id'] if child else (
+                f"target:{event['target_id']}:step:{event['sub_item_key']}" if frozen_child else event['target_id'])
+            series_name = (f"{event['target_name']} > {frozen_child['label']}" if frozen_child
+                           else child['name'] if child else event['target_name'])
 
-        measurement = target_meta.get(event['target_id'], {}).get('measurement') or 'percent_correct'
-        if group_by == 'target':
-            child = child_series.get((event['target_id'], event.get('sub_item_key') or ''))
-            if child:
-                # Child duration steps store seconds on TrialEvent rather than BehaviorEvent.
-                measurement = child['measurement']
-        else:
+        configuration = configurations[id(event)]
+        measurement = configuration['measurement']
+        if group_by != 'target':
             measurement = 'percent_correct'
 
         bucket = event['session_run_id'] if x_axis == 'session' else event['recorded_at__date']
-        key = (bucket, series_id)
+        if x_axis == 'trial':
+            bucket = event['id']
+        key = (bucket, series_id, measurement)
         grouped[key]['measurement'] = measurement
         if event['value_seconds'] is not None:
             grouped[key]['durations'].append(event['value_seconds'])
@@ -338,25 +366,26 @@ def get_trial_data_by_day(
         grouped[key]['session_ids'].add(event['session_run_id'])
         grouped[key]['date'] = min(grouped[key].get('date', event['recorded_at__date']), event['recorded_at__date'])
         grouped[key]['started_at'] = event.get('session_run__started_at')
-        max_score = max_scores.get(event['target_id'])
-        if group_by == 'target':
-            child = child_series.get((event['target_id'], event.get('sub_item_key') or ''))
-            if child and child['success_score'] is not None:
-                max_score = child['success_score']
+        grouped[key]['trial_id'] = event.get('id')
+        grouped[key]['trial_number'] = event.get('trial_number')
+        grouped[key]['recorded_at'] = event.get('recorded_at')
+        grouped[key]['response_score'] = event['response_score']
+        grouped[key]['prompt_level_label'] = event.get('prompt_level_label')
+        max_score = configuration['success_score']
         is_correct = (
             event['response_score'] >= max_score if max_score is not None
             else event['response_score'] > 0
         )
         if is_correct:
             grouped[key]['correct'] += 1
-        rank = prompt_ranks.get(event['target_id'], {}).get(event.get('prompt_level_label'))
+        rank = configuration['prompt_ranks'].get(event.get('prompt_level_label'))
         if rank is not None:
             grouped[key]['prompt_rank_sum'] += rank
             grouped[key]['prompt_rank_count'] += 1
 
     result: list[TrialDataPoint] = []
     def sort_key(item):
-        (_, series_id), data = item
+        (_, series_id, _), data = item
         started = data.get('started_at')
         day = data.get('date')
         return (
@@ -367,7 +396,7 @@ def get_trial_data_by_day(
     session_order: dict[int, int] = {}
     if x_axis == 'session':
         first_by_session: dict[int, str] = {}
-        for (bucket, _), data in grouped.items():
+        for (bucket, _, _), data in grouped.items():
             if isinstance(bucket, int):
                 started = data.get('started_at')
                 day = data.get('date')
@@ -375,7 +404,7 @@ def get_trial_data_by_day(
         ordered_session_ids = sorted(first_by_session, key=lambda sid: (first_by_session[sid], sid))
         session_order = {sid: idx + 1 for idx, sid in enumerate(ordered_session_ids)}
 
-    for (bucket, sid), data in sorted(grouped.items(), key=sort_key):
+    for (bucket, sid, _), data in sorted(grouped.items(), key=sort_key):
         total = data['total']
         correct = data['correct']
         meta = target_meta.get(data['parent_target_id'], {})
@@ -395,19 +424,24 @@ def get_trial_data_by_day(
                 seconds = session_seconds_on_day(start, end, data['date'], dj_timezone.get_current_timezone())
             windows.append(seconds)
         observation_seconds = sum(windows) if windows and all(w is not None for w in windows) else None
-        session_id = bucket if x_axis == 'session' and isinstance(bucket, int) else None
+        session_id = next(iter(data['session_ids'])) if x_axis in {'session', 'trial'} else None
         point_date = data.get('date') or bucket
         result.append({
             'date': point_date,
             'observation_seconds': observation_seconds,
             'observation_windows': observation_windows,
+            'response_score': data['response_score'] if x_axis == 'trial' else None,
+            'prompt_level_label': data['prompt_level_label'] if x_axis == 'trial' else None,
+            'trial_id': data['trial_id'] if x_axis == 'trial' else None,
+            'trial_number': data['trial_number'] if x_axis == 'trial' else None,
+            'recorded_at': data['recorded_at'] if x_axis == 'trial' else None,
             'measurement': data['measurement'],
             'duration_count': len(data['durations']),
             'total_duration_seconds': sum(data['durations']),
             'min_duration_seconds': min(data['durations']) if data['durations'] else None,
             'max_duration_seconds': max(data['durations']) if data['durations'] else None,
             'session_id': session_id,
-            'session_label': f'Session {session_order.get(session_id)}' if session_id else None,
+            'session_label': f'Session {session_order[session_id]}' if session_id in session_order else (f'Session {session_id}' if session_id else None),
             'target_id': sid,
             'target_name': data['name'],
             'module_id': mid,
@@ -432,6 +466,7 @@ def get_behavior_data_by_day(
     target_ids: list[int],
     date_from: date,
     date_to: date,
+    x_axis: str = 'daily',
 ) -> list[BehaviorDataPoint]:
     """Returns daily behavior frequency and duration per target."""
     if not target_ids:
@@ -472,17 +507,20 @@ def get_behavior_data_by_day(
         lambda: {'freq': 0, 'dur': 0, 'name': '', 'durations': [], 'session_ids': set()}
     )
     for event in raw:
-        key = (event['occurred_at__date'], event['target_id'])
+        bucket = event['session_run_id'] if x_axis == 'session' else event['occurred_at__date']
+        key = (bucket, event['target_id'])
         g = grouped[key]
         g['freq'] += event['frequency_count']
         g['dur'] += event['duration_seconds'] or 0
         g['name'] = event['target_name']
+        g['date'] = min(g.get('date', event['occurred_at__date']), event['occurred_at__date'])
         if event['duration_seconds'] is not None:
             g['durations'].append(event['duration_seconds'])
         g['session_ids'].add(event['session_run_id'])
 
     result: list[BehaviorDataPoint] = []
-    for (day, tid), data in sorted(grouped.items()):
+    for (bucket, tid), data in sorted(grouped.items()):
+        day = data['date']
         meta = target_meta.get(tid, {})
         mid = meta.get('module_id')
         sid = meta.get('submodule_id')
@@ -497,11 +535,7 @@ def get_behavior_data_by_day(
                 (session.ended_at or session.submitted_at or session.reviewed_at) if session else None,
                 day, dj_timezone.get_current_timezone(), date_from, date_to,
             ))
-            windows.append(session_seconds_on_day(
-                session.started_at if session else None,
-                (session.ended_at or session.submitted_at or session.reviewed_at) if session else None,
-                day, dj_timezone.get_current_timezone(),
-            ))
+            windows.append(observation_windows[-1]['session'] if x_axis == 'session' else observation_windows[-1]['daily'])
         observation_seconds = sum(windows) if windows and all(w is not None for w in windows) else None
         if measurement in DURATION_MEASUREMENTS:
             value = aggregate_measurement(measurement, durations=data['durations']) if data['durations'] else None
@@ -516,6 +550,8 @@ def get_behavior_data_by_day(
         durations = data['durations']
         result.append({
             'date': day,
+            'session_id': bucket if x_axis == 'session' else None,
+            'session_label': f'Session {bucket}' if x_axis == 'session' else None,
             'target_id': tid,
             'target_name': data['name'],
             'module_id': mid,
@@ -539,14 +575,14 @@ def get_behavior_data_by_day(
     # zero-occurrence days. Legacy snapshots keep their original session basis.
     rate_ids = [tid for tid, meta in target_meta.items() if meta['measurement'] in RATE_MEASUREMENTS]
     if rate_ids:
-        explicit = _target_rate_data(rate_ids, target_meta, date_from, date_to, mod_names, sub_names)
-        replaced = {(point['date'], point['target_id']) for point in explicit}
-        result = [point for point in result if (point['date'], point['target_id']) not in replaced]
+        explicit = _target_rate_data(rate_ids, target_meta, date_from, date_to, mod_names, sub_names, x_axis=x_axis)
+        replaced = {(point.get('session_id') if x_axis == 'session' else point['date'], point['target_id']) for point in explicit}
+        result = [point for point in result if (point.get('session_id') if x_axis == 'session' else point['date'], point['target_id']) not in replaced]
         result.extend(explicit)
-    return sorted(result, key=lambda point: (point['date'], point['target_id']))
+    return sorted(result, key=lambda point: (point.get('session_id') if x_axis == 'session' else point['date'], point['target_id']))
 
 
-def _target_rate_data(target_ids, metadata, date_from, date_to, mod_names, sub_names):
+def _target_rate_data(target_ids, metadata, date_from, date_to, mod_names, sub_names, x_axis='daily'):
     from apps.programs.measurements import rate_statistics, uses_target_windows
 
     zone = dj_timezone.get_current_timezone()
@@ -581,8 +617,9 @@ def _target_rate_data(target_ids, metadata, date_from, date_to, mod_names, sub_n
             # Unknown coverage remains visible for occurrence days, never zero.
             has_events = any(e['observation_ended_at'] is None and start <= e['occurred_at'] < end for e in events)
             if seconds is not None or has_events:
-                key = (day, tid)
+                key = (session_id if x_axis == 'session' else day, tid)
                 entry = daily.setdefault(key, {'count': 0, 'seconds': 0, 'unknown': False, 'windows': [], 'name': events[0]['target_name']})
+                entry['date'] = min(entry.get('date', day), day)
                 entry['count'] += count
                 entry['seconds'] += seconds or 0
                 entry['unknown'] |= seconds is None
@@ -598,11 +635,13 @@ def _target_rate_data(target_ids, metadata, date_from, date_to, mod_names, sub_n
                     'monthly': bucket(month, next_month), 'session': bucket(date_from, date_to + timedelta(days=1))})
             day += timedelta(days=1)
     result = []
-    for (day, tid), data in daily.items():
+    for (bucket, tid), data in daily.items():
+        day = data['date']
         meta = metadata[tid]
         measurement = meta['measurement']
         seconds = None if data['unknown'] else data['seconds']
-        result.append({'date': day, 'target_id': tid, 'target_name': data['name'],
+        result.append({'date': day, 'session_id': bucket if x_axis == 'session' else None,
+            'session_label': f'Session {bucket}' if x_axis == 'session' else None, 'target_id': tid, 'target_name': data['name'],
             'module_id': meta['module_id'], 'module_name': mod_names.get(meta['module_id']),
             'submodule_id': meta['submodule_id'], 'submodule_name': sub_names.get(meta['submodule_id']),
             'frequency': data['count'], 'total_duration_seconds': 0, 'duration_count': 0,

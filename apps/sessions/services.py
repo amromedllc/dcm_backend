@@ -92,7 +92,7 @@ def _target_due_for_session(target) -> bool:
 
 
 def _snapshot_sub_items(target) -> list[dict]:
-    children = list(target.child_items.all().order_by('display_order', 'id'))
+    children = list(target.child_items.select_related('prompting_template').order_by('display_order', 'id'))
     if children:
         return [
             {
@@ -100,6 +100,7 @@ def _snapshot_sub_items(target) -> list[dict]:
                 'measurement_type': item.measurement_type,
                 'measurement': item.measurement,
                 'prompting_template_id': item.prompting_template_id,
+                'prompting_template': {'levels': item.prompting_template.levels} if item.prompting_template else None,
                 'workflow_template_id': item.workflow_template_id,
             }
             for item in children

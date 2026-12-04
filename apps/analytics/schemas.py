@@ -13,6 +13,11 @@ class ObservationWindowSchema(Schema):
 
 
 class TrialDataPointSchema(Schema):
+    response_score: int | None = None
+    prompt_level_label: str | None = None
+    trial_id: int | None = None
+    trial_number: int | None = None
+    recorded_at: datetime | None = None
     date: Date
     session_id: int | None = None
     session_label: str | None = None
@@ -38,6 +43,8 @@ class TrialDataPointSchema(Schema):
 
 
 class BehaviorDataPointSchema(Schema):
+    session_id: int | None = None
+    session_label: str | None = None
     date: Date
     target_id: int
     target_name: str

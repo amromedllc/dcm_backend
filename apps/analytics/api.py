@@ -161,7 +161,7 @@ def _clear_default_saved_insights(view: SavedInsightGraph, request):
 # ---------------------------------------------------------------------------
 
 _VALID_GROUP_BY = {'target', 'prompt_level', 'user', 'module', 'submodule'}
-_VALID_TRIAL_X_AXIS = {'daily', 'session'}
+_VALID_TRIAL_X_AXIS = {'daily', 'session', 'trial'}
 _VALID_ABC_GROUP_BY = {'antecedent', 'behavior', 'consequence', 'setting'}
 _VALID_ASSESSMENT_GROUP_BY = {'assessment', 'domain', 'metric'}
 
@@ -175,7 +175,8 @@ def program_trial_data(
     date_to: date | None = None,
     target_ids: str | None = None,   # comma-separated IDs to filter to specific targets
     group_by: str = 'target',        # 'target' (default) | 'prompt_level' | 'user' | 'module' | 'submodule'
-    x_axis: str = 'daily',           # 'daily' | 'session'
+    x_axis: str = 'daily',           # 'daily' | 'session' | 'trial'
+    min_trials: int = 1,
 ):
     """
     Daily trial accuracy for a program, grouped into data series by `group_by`.
@@ -187,6 +188,8 @@ def program_trial_data(
         raise HttpError(400, f'Invalid group_by: {group_by}')
     if x_axis not in _VALID_TRIAL_X_AXIS:
         raise HttpError(400, f'Invalid x_axis: {x_axis}')
+    if not 1 <= min_trials <= 10000:
+        raise HttpError(400, 'min_trials must be between 1 and 10000')
     frm, to = _resolve_dates(date_from, date_to)
 
     qs = Target.objects.filter(program_id=program_id)
@@ -195,7 +198,7 @@ def program_trial_data(
         qs = qs.filter(id__in=ids)
 
     ids_list = list(qs.values_list('id', flat=True))
-    return get_trial_data_by_day(ids_list, frm, to, group_by=group_by, x_axis=x_axis)
+    return get_trial_data_by_day(ids_list, frm, to, group_by=group_by, x_axis=x_axis, min_trials=min_trials)
 
 
 @router.get('/analytics/targets/{target_id}/trials', response=list[TrialDataPointSchema])
@@ -224,15 +227,18 @@ def program_behavior_data(
     program_id: int,
     date_from: date | None = None,
     date_to: date | None = None,
+    x_axis: str = 'daily',
 ):
     """Daily behavior frequency and duration per target. Powers behavior reduction graphs."""
     _require_analytics_read(request)
     _assert_analytics_resource(request, program_id=program_id)
+    if x_axis not in {'daily', 'session'}:
+        raise HttpError(400, 'Invalid x_axis')
     frm, to = _resolve_dates(date_from, date_to)
     target_ids = list(
         Target.objects.filter(program_id=program_id).values_list('id', flat=True)
     )
-    return get_behavior_data_by_day(target_ids, frm, to)
+    return get_behavior_data_by_day(target_ids, frm, to, x_axis=x_axis)
 
 
 @router.get('/analytics/programs/{program_id}/assessment-summary', response=AssessmentProgramSummarySchema)
