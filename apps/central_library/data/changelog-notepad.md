@@ -34,11 +34,117 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## session-note-builder-source-labels | 2026-12-04 | Clear form-builder labels in session notes
+Version: v2.58.3
+Status: Draft
+
+**Improvements**
+- Session-note template dropdowns group New and Old Form Builder templates separately and identify every option with a New or Old label.
+- Blue New and amber Old badges identify the selected form source. When both sources are available, a matching color legend appears beside the selector.
+
+## staff-session-note-dropdown | 2026-12-04 | Staff session-note dropdown access
+Version: v2.58.2
+Status: Draft
+
+**Fixed Issues**
+- Staff can load session-note templates for sessions they are authorized to access without needing template-management access. Filling a new form still requires Create notes permission, and facility builder settings remain enforced.
+- The recording panel shows template loading, unavailable-template and retry messages instead of silently hiding the Session Note dropdown. Disabled builders are not queried.
+- Existing saved forms can be opened without creating another submission. Session-note reads and writes retain client, facility and recording-ownership boundaries.
+
+## client-assignment-session-start | 2026-12-04 | Start sessions using client assignments
+Version: v2.58.1
+Status: Draft
+
+**Fixed Issues**
+- Staff and supervisors assigned to a client through Manage Users can start that client’s sessions even when the scheduled provider differs or is missing. The appointment’s provider remains unchanged; the actual recording user is retained on the session.
+- Session start now uses active client assignment with recording permissions, including quick-start, manual-entry and group sessions. Unassigned supervisors cannot start recordings merely because they can view a client.
+- Client Sessions controls show the same access decision as the backend, and native client schedules include appointments that assigned staff may cover. Existing recording ownership and appointment-edit permissions remain in place.
+
+## docuseal-caregiver-form-signatures | 2026-12-04 | Caregiver signatures for New Form Builder
+Version: v2.58.0
+Status: Draft
+
+**New Features**
+- New Form Builder notes offer an optional Caregiver signature workflow. Prepare the completed form directly from DocuSeal, review the private PDF, then approve and request a signature without a manual upload.
+- Caregivers can review approved saved forms and sign them with their typed name and explicit consent in Portal Notes. In-app notifications link to the Notes page.
+- Signatures remain attached to a fixed document version. Updated PDFs require a new approval and signature; earlier signed versions remain available.
+
+**Improvements**
+- DocuSeal rows show the latest caregiver signature status separately from the native note lifecycle. Existing View form, native notes and Old Form Builder flows remain available.
+<!-- developer-fix -->
+- Apply tenant migrations notes.0013 and caregiver_portal.0003 before the updated application. Private persistent client-document storage is required. Only direct PDF responses up to 20 MB are supported; live provider behavior and PostgreSQL concurrency need deployment-environment verification.
+<!-- /developer-fix -->
+
+## external-session-notes-client-list | 2026-12-04 | External session notes in client Notes
+Version: v2.57.0
+Status: Draft
+
+**Fixed Issues**
+- Client Notes includes external session forms opened through the recording panel, with their form source and a direct View form link instead of an empty native note editor.
+- Note dates and table rows are informational; use the explicit View note or View form action in the separate Actions column to open a note.
+- View form retrieves saved Old Form Builder links directly from the session’s completed-form list, including when no URL was stored locally. Lookup failures provide a retry action.
+- Opening an external form refreshes the Notes list. Bare unused tracking records remain hidden; opening a form does not mark it completed or submitted.
+
+## workspace-ui-stage-five | 2026-12-04 | Settings and organization UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Program settings use horizontally scrollable section controls, larger search and add actions, and clearer keyboard focus states.
+- Staff and caregiver screens group account summaries and list controls in consistent panels.
+- User Privileges uses compact section navigation and clearer keyboard focus and saving-state accessibility, retaining existing access rules.
+
+## workspace-ui-stage-four | 2026-12-04 | Notes, documents, and reports UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Notes provide clearer status filters, horizontal table scrolling on smaller screens, and keyboard-accessible note links.
+- Documents group search and filters in a consistent panel and provide larger mobile category, folder, and status controls.
+- Report actions and date-range controls wrap on narrow screens. Save status is announced to assistive technology; printable report formatting is retained.
+
+## workspace-ui-stage-three | 2026-12-04 | Programs, sessions, and analytics UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Programs use larger search and primary action controls, with clearer keyboard focus and an accessible archived-list button.
+- Sessions use clearer summary labels, consistent panel styling, and larger status, date-range, view, and recording controls.
+- Analytics adds a page heading, larger program selectors, and wrapping recorded/replay view controls for smaller screens.
+
+## workspace-ui-stage-two | 2026-12-04 | Dashboard and client workspace UI
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- Dashboard summaries use a calmer layout, clearer action buttons, and readable metric labels on smaller screens.
+- The client list groups search and status filters together, displays the matching client count, and provides larger filter controls with keyboard focus indicators.
+- Client workspaces show a larger identity header and horizontally scrollable navigation with clearer active and keyboard focus states.
+
+## workspace-ui-foundation-stage-one | 2026-12-04 | Workspace UI foundation
+Version: v2.57.0
+Status: Draft
+
+**Improvements**
+- First-stage workspace UI refresh adds a simpler sidebar, clearer active navigation and page headings, and a consistent global search field while retaining the Progressly brand and light/dark themes.
+- Shared buttons, inputs and selects provide larger mobile touch targets, with compact desktop sizing retained.
+- Secondary captions have stronger contrast. Keyboard users can skip directly to page content; navigation groups expose their expanded state and active links identify the current page.
+- Shared form controls expose invalid and loading states to assistive technology.
+
+## changelog-full-width-layout | 2026-12-04 | Wider What's New page
+Version: v2.56.1
+Status: Draft
+
+**Fixed Issues**
+- The What's New page uses the available content width, removing large empty margins beside the header, filters and release timeline while retaining responsive page padding.
+
 ## trial-graphs-session-analytics | 2026-12-03 | Trial graphs and session-level analytics
 Version: v2.56.0
 Status: Draft
 
 **New Features**
+- Client Analytics includes **Session replay & live**: select a saved session or **All sessions in selected period**, then a target or step. Watch synced observations refresh every three seconds or replay recorded events. Each session retains its own calculation and data path; different recorded measurements can be selected separately. Replay is read-only and does not generate sample data.
+- Analytics adds **Average Rating**, **Recorded Rating**, **Prompt Success Rate**, and grouping by **Hinted Prompt Level**. New web and mobile trial recordings preserve the displayed suggested prompt through offline sync; older trials without hints remain unknown.
 - Client Analytics adds a **Trial by Trial** view, including recorded prompts and response scores in graph tooltips.
 - Compare trial graphs across selected programs for the same client, and retain the selection in saved insights.
 - Frequency, duration and rate graphs can now show separate points for each session.
@@ -49,7 +155,11 @@ Status: Draft
 - Trial graphs use saved session scoring settings where available, preserving historical accuracy after prompting-template changes. Older records without saved settings retain the legacy fallback.
 
 **Improvements**
-- Average prompt support is clearly distinguished from prompt-fading success rate.
+- Client Analytics opens directly to graphs and filters, without program editing controls, target cards, or the target snapshot table.
+- Average prompt support is clearly distinguished from prompt-fading success rate. Graph and replay formulas explain intervals, task steps, frequency, rate, duration and rating separately.
+<!-- developer-fix -->
+- Requires additive migration dcm_sessions.0025_trialevent_hinted_prompt_level_label before using the updated application. Flutter upgrades its local outbox schema additively to version 5. No historical hints are backfilled.
+<!-- /developer-fix -->
 
 ## rate-target-countdown-session-timer | 2026-12-02 | Countdown and session-linked timers for Rate targets
 Version: v2.55.0

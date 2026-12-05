@@ -115,7 +115,7 @@ class FormBuilderPolicyTests(SimpleTestCase):
             mock.patch('apps.integrations.assigned_notes_client.fetch_assigned_session_notes', return_value=notes) as fetch,
         ):
             self.assertEqual(get_old_assigned_notes(request, response), notes)
-        fetch.assert_called_once_with(request.user)
+        fetch.assert_called_once_with(request.user, 0)
         self.assertEqual(response['Cache-Control'], 'private, no-store')
 
     def test_old_endpoint_reports_missing_configuration_as_actionable_error(self):

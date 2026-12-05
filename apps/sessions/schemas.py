@@ -224,6 +224,7 @@ class TrialEventSchema(Schema):
     trial_number: int
     response_score: int
     prompt_level_label: str
+    hinted_prompt_level_label: str | None = Field(default=None, max_length=100)
     sub_item_key: str = ''
     value_seconds: float | None = None
     recorded_at: datetime
@@ -237,6 +238,7 @@ class TrialEventCreateRequest(Schema):
     trial_number: int
     response_score: int
     prompt_level_label: str
+    hinted_prompt_level_label: str | None = Field(default=None, max_length=100)
     sub_item_key: str = ''
     # Observed seconds for a Duration step within a chain pass; omit otherwise.
     value_seconds: float | None = Field(default=None, ge=0)

@@ -204,12 +204,14 @@ class SessionSetupTests(TestCase):
         with self.assertRaises(HttpError):
             resolve_session_lesson(self.client_row.id, private.id)
 
-    def test_staff_cannot_start_another_providers_appointment(self):
+    def test_assigned_staff_can_start_another_providers_appointment(self):
         self.appt.staff = self.admin
         self.appt.save()
-        with self.assertRaises(HttpError):
-            start_session(self.staff_request, SessionStartRequest(client_id=self.client_row.id, appointment_id=self.appt.id))
-        self.assertFalse(SessionRun.objects.exists())
+        status, result = start_session(self.staff_request, SessionStartRequest(client_id=self.client_row.id, appointment_id=self.appt.id))
+        self.assertEqual(status, 201)
+        self.assertEqual(result['staff_id'], self.staff.pk)
+        self.appt.refresh_from_db()
+        self.assertEqual(self.appt.staff_id, self.admin.pk)
 
     def test_read_permission_and_write_permission_are_enforced(self):
         RolePermission.objects.create(organization=self.org, role='staff', permissions={'client_sessions': False, 'session_start': False})
@@ -289,3 +291,86 @@ class SessionSetupTests(TestCase):
             start_session(request, SessionStartRequest(client_id=foreign.id))
         self.assertEqual(error.exception.status_code, 404)
         self.assertFalse(SessionRun.objects.exists())
+
+    def test_assigned_staff_can_record_without_a_scheduled_provider(self):
+        self.appt.staff = None
+        self.appt.save()
+        status, result = start_session(self.staff_request, SessionStartRequest(client_id=self.client_row.pk, appointment_id=self.appt.pk))
+        self.assertEqual(status, 201)
+        self.assertEqual(result['staff_id'], self.staff.pk)
+
+    def test_unassigned_supervisor_cannot_quick_start_or_record_appointments(self):
+        supervisor = User.objects.create_user('unassigned-supervisor@example.test', role='supervisor', organization=self.org, external_admin_id=101)
+        request = SimpleNamespace(user=supervisor, tenant=self.org, _jwt_payload={'org_id': self.org.pk})
+        for appointment_id in [None, self.appt.pk]:
+            with self.subTest(appointment_id=appointment_id), self.assertRaises(HttpError) as raised:
+                start_session(request, SessionStartRequest(client_id=self.client_row.pk, appointment_id=appointment_id))
+            self.assertEqual(raised.exception.status_code, 403)
+        self.assertFalse(SessionRun.objects.exists())
+
+    def test_removed_assignment_blocks_subsequent_staff_start(self):
+        ClientStaffAssignment.objects.filter(client=self.client_row, user=self.staff).update(is_active=False)
+        with self.assertRaises(HttpError) as raised:
+            start_session(self.staff_request, SessionStartRequest(client_id=self.client_row.pk, appointment_id=self.appt.pk))
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertFalse(SessionRun.objects.exists())
+
+    def test_recording_access_matches_assignments_and_permissions(self):
+        from apps.sessions.api import client_recording_access
+        self.assertTrue(client_recording_access(self.staff_request, self.client_row.pk)['can_start'])
+        RolePermission.objects.create(organization=self.org, role='staff', permissions={'session_start': False})
+        self.assertFalse(client_recording_access(self.staff_request, self.client_row.pk)['can_start'])
+        supervisor = User.objects.create_user('access-supervisor@example.test', role='supervisor', organization=self.org, external_admin_id=101)
+        request = SimpleNamespace(user=supervisor, tenant=self.org, _jwt_payload={'org_id': self.org.pk})
+        access = client_recording_access(request, self.client_row.pk)
+        self.assertFalse(access['can_start'])
+        self.assertFalse(access['can_enter_manual'])
+        self.assertIn('Manage Users', access['reason'])
+        ClientStaffAssignment.objects.create(client=self.client_row, user=supervisor)
+        self.assertTrue(client_recording_access(request, self.client_row.pk)['can_start'])
+
+    def test_native_assigned_staff_can_see_another_providers_client_appointments(self):
+        from apps.clients.api import list_client_sessions
+        client = Client.objects.create(first_name='Synthetic', last_name='Native', external_admin_id=101)
+        ClientStaffAssignment.objects.create(client=client, user=self.staff)
+        appointment = Appointment.objects.create(external_client_id=client.pk, staff=self.admin,
+            start_time=timezone.now(), end_time=timezone.now() + timedelta(hours=1))
+        rows = list_client_sessions(self.staff_request, client.pk)
+        self.assertEqual([row.pk for row in rows], [appointment.pk])
+
+    def test_unassigned_supervisor_cannot_start_group_recordings(self):
+        from apps.sessions.api import start_group_session
+        from apps.sessions.schemas import GroupSessionStartRequest
+        supervisor = User.objects.create_user('group-supervisor@example.test', role='supervisor', organization=self.org, external_admin_id=101)
+        ClientStaffAssignment.objects.create(client=self.client_row, user=supervisor)
+        request = SimpleNamespace(user=supervisor, tenant=self.org, _jwt_payload={'org_id': self.org.pk})
+        payload = GroupSessionStartRequest(clients=[{'client_id': self.client_row.pk}, {'client_id': self.other_client.pk}])
+        with self.assertRaises(HttpError) as raised:
+            start_group_session(request, payload)
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertFalse(SessionRun.objects.exists())
+
+    def test_unassigned_supervisor_cannot_bypass_assignment_with_manual_entry(self):
+        supervisor = User.objects.create_user('manual-supervisor@example.test', role='supervisor', organization=self.org, external_admin_id=101)
+        RolePermission.objects.create(organization=self.org, role='supervisor', permissions={'sessions_manual_entry': True, 'sessions_create': True})
+        request = SimpleNamespace(user=supervisor, tenant=self.org, _jwt_payload={'org_id': self.org.pk})
+        now = timezone.now()
+        payload = SessionStartRequest(client_id=self.client_row.pk, manual=True,
+            started_at=now - timedelta(hours=2), ended_at=now - timedelta(hours=1))
+        with self.assertRaises(HttpError) as raised:
+            start_session(request, payload)
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertFalse(SessionRun.objects.exists())
+
+    def test_recording_access_http_contract_and_role_authentication(self):
+        from ninja.testing import TestClient
+        from apps.sessions.api import router
+        from apps.accounts.auth import jwt_auth
+        client = TestClient(router)
+        self.assertEqual(client.get(f'/clients/{self.client_row.pk}/recording-access').status_code, 401)
+        with patch.object(jwt_auth, 'authenticate', return_value=self.staff):
+            response = client.get(f'/clients/{self.client_row.pk}/recording-access',
+                headers={'Authorization': 'Bearer synthetic'}, user=self.staff, tenant=self.org)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['can_start'])
+        self.assertIsNone(response.json()['reason'])

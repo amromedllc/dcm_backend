@@ -58,9 +58,12 @@ def _require_template_read(request) -> None:
     _require_any_permission(request, ('templates_view', 'notes_view', 'client_notes', 'notes_create', 'notes_edit'))
 
 
-def _get_note_or_404(note_id: int) -> LessonNote:
+def _get_note_or_404(note_id: int, *, lock: bool = False) -> LessonNote:
     try:
-        return LessonNote.objects.select_related('template').prefetch_related('signatures').get(id=note_id)
+        qs = LessonNote.objects.select_related('template').prefetch_related('signatures')
+        if lock:
+            qs = qs.select_for_update(of=('self',))
+        return qs.get(id=note_id)
     except LessonNote.DoesNotExist:
         raise HttpError(404, 'Note not found')
 
@@ -250,12 +253,12 @@ def list_notes(
     date_to: date | None = None,
 ):
     _require_notes_read(request)
-    # Exclude bare tracking rows _get_or_create_note creates the first time a
-    # staff member starts a DocuSeal/Old-Form-Builder session note — they have
-    # no template, no DocuSeal template, and no authored body, so they aren't
-    # a real note and shouldn't show up as a generic "Note / Draft" entry
-    # alongside ones the staff member actually wrote.
-    qs = LessonNote.objects.exclude(template_id__isnull=True, docuseal_template_id__isnull=True, body={})
+    # Keep external session forms visible once opened, while hiding genuinely
+    # empty tracking rows. Opening a form does not establish completion.
+    qs = LessonNote.objects.exclude(
+        template_id__isnull=True, docuseal_template_id__isnull=True,
+        body={}, old_form_opened_at__isnull=True,
+    )
 
     if request.user.role == 'staff':
         qs = qs.filter(staff_id=request.user.id)
@@ -273,18 +276,25 @@ def list_notes(
     if date_to:
         qs = qs.filter(note_date__lte=date_to)
 
+    from apps.integrations.docuseal import build_submission_url
+
     result = []
-    for note in qs.select_related('staff', 'template').prefetch_related('signatures'):
+    for note in qs.select_related('staff', 'template').prefetch_related('signatures', 'form_snapshots__signatures'):
         staff = note.staff
         staff_name = f'{staff.first_name} {staff.last_name}'.strip() if staff else None
+        snapshot = next(iter(note.form_snapshots.all()), None)
+        form_status = ('signed' if snapshot.signatures.all() else 'awaiting_signature' if snapshot.approved_at else 'pending_approval') if snapshot else None
         result.append({
+            'caregiver_form_status': form_status,
             'id': note.id,
             'client_id': note.client_id,
             'session_run_id': note.session_run_id,
             'staff_id': note.staff_id,
             'staff_name': staff_name or (staff.email if staff else None),
             'template_id': note.template_id,
-            'template_name': note.template.name if note.template else None,
+            'template_name': note.template.name if note.template else (note.old_form_name or ('Session note (DocuSeal)' if note.docuseal_template_id else None)),
+            'form_url': (build_submission_url(note.docuseal_slug) if note.docuseal_slug else note.old_form_url or None),
+            'source': ('native' if note.template_id or note.body else 'docuseal' if note.docuseal_template_id else 'old_form_builder' if note.old_form_opened_at else 'native'),
             'note_date': note.note_date,
             'status': note.status,
             'submitted_at': note.submitted_at,
@@ -357,10 +367,13 @@ def get_note(request, note_id: int):
 
 
 @router.patch('/notes/{note_id}', response=LessonNoteSchema)
+@transaction.atomic
 def update_note(request, note_id: int, data: NoteUpdateRequest):
     require_permission(request, 'notes_edit')
-    note = _get_note_or_404(note_id)
+    note = _get_note_or_404(note_id, lock=True)
     _assert_note_access(note, request)
+    if note.form_snapshots.exists():
+        raise HttpError(409, 'This note has preserved form versions. Prepare an updated form version instead.')
     if not note.is_editable:
         raise HttpError(409, f'Note is {note.status} and cannot be edited')
     for field, value in data.dict(exclude_none=True).items():
@@ -371,10 +384,13 @@ def update_note(request, note_id: int, data: NoteUpdateRequest):
 
 
 @router.delete('/notes/{note_id}', response={204: None})
+@transaction.atomic
 def delete_note(request, note_id: int):
     require_permission(request, 'notes_delete')
-    note = _get_note_or_404(note_id)
+    note = _get_note_or_404(note_id, lock=True)
     _assert_note_access(note, request)
+    if note.form_snapshots.exists():
+        raise HttpError(409, 'Notes with preserved form versions cannot be deleted')
     if note.status not in (LessonNote.Status.DRAFT, LessonNote.Status.REJECTED):
         raise HttpError(409, 'Only draft or rejected notes can be deleted')
     note.delete()

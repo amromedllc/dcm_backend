@@ -6,7 +6,7 @@ from ninja import Router, Schema
 from ninja.errors import HttpError
 
 from apps.accounts.auth import jwt_auth
-from apps.accounts.permissions import require_permission
+from apps.accounts.permissions import require_permission, require_any_permission
 from .docuseal import (
     build_sso_redirect_url,
     build_submission_url,
@@ -28,9 +28,19 @@ class FormBuilderSettingsSchema(Schema):
     old_enabled: bool
 
 
+def _require_form_read(request, session_run_id=None):
+    if session_run_id is None:
+        require_permission(request, 'templates_view')
+        return None
+    # Filling a session note is separate from managing the template catalog.
+    require_any_permission(request, ('notes_create', 'notes_view', 'client_notes'))
+    from apps.sessions.api import _get_session_or_404
+    return _get_session_or_404(session_run_id, request)
+
+
 @router.get('/form-builder-settings', response=FormBuilderSettingsSchema)
-def get_form_builder_settings(request):
-    require_permission(request, 'templates_view')
+def get_form_builder_settings(request, session_run_id: int | None = None):
+    _require_form_read(request, session_run_id)
     from .form_builders import form_builder_mode
 
     mode = form_builder_mode(request)
@@ -49,7 +59,7 @@ def get_old_assigned_notes(request, response: HttpResponse, session_run_id: int 
     (never a raw TPMS appointment id taken from the client) — looked up and
     permission-checked server-side so the resulting TPMS session_id can't be
     forged to tie a note to a session the caller doesn't own."""
-    require_permission(request, 'templates_view')
+    session_run = _require_form_read(request, session_run_id)
     from .form_builders import require_form_builder
     from .assigned_notes_client import AssignedNotesError, fetch_assigned_session_notes
 
@@ -58,13 +68,6 @@ def get_old_assigned_notes(request, response: HttpResponse, session_run_id: int 
 
     tpms_session_id = 0
     if session_run_id is not None:
-        from apps.sessions.models import SessionRun
-        try:
-            session_run = SessionRun.objects.get(id=session_run_id)
-        except SessionRun.DoesNotExist:
-            raise HttpError(404, 'Session not found')
-        if request.user.role == 'staff' and session_run.staff_id != request.user.id:
-            raise HttpError(403, 'Access denied')
         tpms_session_id = session_run.external_appointment_id or 0
 
     try:
@@ -78,20 +81,13 @@ def get_old_created_notes(request, response: HttpResponse, session_run_id: int):
     """Urls of notes TherapyPMS has actually recorded as created/submitted for
     this session — the real completion signal for Old Form Builder notes,
     unlike assigned-notes which only reflects what's still outstanding."""
-    require_permission(request, 'templates_view')
+    session_run = _require_form_read(request, session_run_id)
     from .form_builders import require_form_builder
     from .assigned_notes_client import AssignedNotesError, fetch_created_session_notes
-    from apps.sessions.models import SessionRun
 
     require_form_builder(request, 'old')
     response['Cache-Control'] = 'private, no-store'
 
-    try:
-        session_run = SessionRun.objects.get(id=session_run_id)
-    except SessionRun.DoesNotExist:
-        raise HttpError(404, 'Session not found')
-    if request.user.role == 'staff' and session_run.staff_id != request.user.id:
-        raise HttpError(403, 'Access denied')
     tpms_session_id = session_run.external_appointment_id or 0
     if tpms_session_id <= 0:
         return []
@@ -147,9 +143,9 @@ class DocusealUploadedTemplateSchema(Schema):
 
 
 @router.get('/docuseal/uploaded-templates', response=list[DocusealUploadedTemplateSchema])
-def list_docuseal_uploaded_templates(request):
+def list_docuseal_uploaded_templates(request, session_run_id: int | None = None):
     """Session Note templates uploaded directly through DCM's upload flow."""
-    require_permission(request, 'templates_view')
+    _require_form_read(request, session_run_id)
     from .form_builders import require_form_builder
     require_form_builder(request, 'new')
     return list_uploaded_session_note_templates(request.user)
@@ -185,14 +181,11 @@ class SessionNoteStartRequest(Schema):
     template_id: int
 
 
-def _get_or_create_note(session_run_id: int):
-    from apps.sessions.models import SessionRun
+def _get_or_create_note(session_run_id: int, request):
     from apps.notes.models import LessonNote
 
-    try:
-        session_run = SessionRun.objects.get(id=session_run_id)
-    except SessionRun.DoesNotExist:
-        raise HttpError(404, 'Session not found')
+    from apps.sessions.api import _get_session_or_404
+    session_run = _get_session_or_404(session_run_id, request)
 
     note, _ = LessonNote.objects.get_or_create(
         session_run=session_run,
@@ -225,6 +218,7 @@ def get_session_note_status(request, session_run_id: int):
     organization = resolve_permission_organization(request)
     if not any(user_has_permission(request.user, organization, p) for p in ('client_notes', 'notes_view', 'notes_create')):
         raise HttpError(403, 'Insufficient permissions')
+    _require_form_read(request, session_run_id)
     note = LessonNote.objects.filter(session_run_id=session_run_id).first()
     if note and note.docuseal_submitter_id and not note.docuseal_completed_at:
         completed_at = fetch_submitter_completed_at(request.user, note.docuseal_submitter_id)
@@ -238,7 +232,9 @@ def get_session_note_status(request, session_run_id: int):
 def start_session_note(request, session_run_id: int, data: SessionNoteStartRequest):
     """Creates (or re-fetches) the DocuSeal submission for this session's note."""
     require_permission(request, 'notes_create')
-    session_run, note = _get_or_create_note(session_run_id)
+    from .form_builders import require_form_builder
+    require_form_builder(request, 'new')
+    session_run, note = _get_or_create_note(session_run_id, request)
 
     if note.docuseal_template_id == data.template_id and note.docuseal_slug:
         return _serialize_note_status(session_run_id, note)
@@ -272,7 +268,7 @@ def mark_old_form_note_opened(request, session_run_id: int, data: OldFormOpenedR
     from .form_builders import require_form_builder
     require_form_builder(request, 'old')
 
-    _, note = _get_or_create_note(session_run_id)
+    _, note = _get_or_create_note(session_run_id, request)
     update_fields = []
     if not note.old_form_opened_at:
         note.old_form_opened_at = timezone.now()

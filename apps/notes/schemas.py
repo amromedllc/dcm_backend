@@ -150,6 +150,9 @@ class LessonNoteListSchema(Schema):
     staff_name: str | None = None
     template_id: int | None
     template_name: str | None = None
+    source: str = 'native'
+    form_url: str | None = None
+    caregiver_form_status: str | None = None
     note_date: date
     status: str
     submitted_at: datetime | None

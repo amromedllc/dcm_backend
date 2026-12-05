@@ -217,6 +217,7 @@ class TrialEvent(OrganizationScopedMixin):
     trial_number = models.PositiveIntegerField()
     response_score = models.IntegerField()
     prompt_level_label = models.CharField(max_length=100)
+    hinted_prompt_level_label = models.CharField(max_length=100, null=True, blank=True)
     # Blank for a plain single-target trial (discrete_trial). Set to one of the
     # target's sub_items[].key for task_analysis/set_of_targets/shaping — multiple
     # rows then share one trial_number, together representing a single "pass".

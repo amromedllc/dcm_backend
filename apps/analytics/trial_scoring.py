@@ -9,7 +9,7 @@ def snapshot_targets(snapshot):
 
 def trial_configuration(target, sub_item_key, *, measurement, success_score, prompt_ranks):
     if target is None:
-        return dict(measurement=measurement, success_score=success_score, prompt_ranks=prompt_ranks)
+        target = {}
     child = next((item for item in target.get('sub_items', []) if item.get('key') == sub_item_key), None)
     source = child or target
     measurement = source.get('measurement') or target.get('measurement') or measurement
@@ -24,7 +24,11 @@ def trial_configuration(target, sub_item_key, *, measurement, success_score, pro
         prompt_ranks = {level['label']: len(levels) - 1 - index for index, level in enumerate(levels)}
     elif 'prompting_template' in source:
         success_score, prompt_ranks = None, {}
-    return dict(measurement=measurement, success_score=success_score, prompt_ranks=prompt_ranks)
+    return dict(measurement=measurement, success_score=success_score, prompt_ranks=prompt_ranks,
+                outcome_measurement=(template or {}).get('outcome_measurement', 'binary'),
+                rating_supported=measurement == 'percent_correct' and source.get('measurement_type', 'discrete_trial') in {'discrete_trial', 'trial_by_trial'},
+                fading_hint_mode=(template or {}).get('fading_hint_mode', 'none'),
+                simple_responses=bool((template or {}).get('fading_hint_settings', {}).get('use_simple_responses')))
 
 
 def eligible_trials(events, configurations, minimum, session_counts=None):
@@ -39,3 +43,16 @@ def eligible_trials(events, configurations, minimum, session_counts=None):
     counts = session_counts if session_counts is not None else Counter(key(event) for event in events)
     return [event for event in events if configurations[id(event)]['measurement'] != 'percent_correct'
             or counts[key(event)] >= minimum]
+
+
+def trial_outcomes(configuration, event):
+    """Only score fading when the recorded hint and frozen ranks are known."""
+    score = event['response_score']
+    rating = score if configuration['outcome_measurement'] == 'rating_scale' and configuration['rating_supported'] else None
+    hint = event.get('hinted_prompt_level_label')
+    ranks = configuration['prompt_ranks']
+    actual = event.get('prompt_level_label')
+    prompt_success = None
+    if configuration['fading_hint_mode'] in {'across_trials', 'across_sessions'} and hint in ranks and actual in ranks:
+        prompt_success = score > 0 if configuration['simple_responses'] else ranks[actual] <= ranks[hint]
+    return rating, prompt_success

@@ -100,7 +100,12 @@ def _snapshot_sub_items(target) -> list[dict]:
                 'measurement_type': item.measurement_type,
                 'measurement': item.measurement,
                 'prompting_template_id': item.prompting_template_id,
-                'prompting_template': {'levels': item.prompting_template.levels} if item.prompting_template else None,
+                'prompting_template': {
+                    'levels': item.prompting_template.levels,
+                    'outcome_measurement': item.prompting_template.outcome_measurement,
+                    'fading_hint_mode': item.prompting_template.fading_hint_mode,
+                    'fading_hint_settings': item.prompting_template.fading_hint_settings,
+                } if item.prompting_template else None,
                 'workflow_template_id': item.workflow_template_id,
             }
             for item in children

@@ -12,7 +12,71 @@ class ObservationWindowSchema(Schema):
     session: float | None
 
 
+class ReplaySessionSchema(Schema):
+    id: int
+    label: str
+    started_at: datetime
+    status: str
+
+
+class ReplayTargetSchema(Schema):
+    id: int
+    name: str
+    sub_item_key: str
+
+
+class ReplayFrameSchema(Schema):
+    target_type: str = ''
+    is_step: bool = False
+    hinted_prompt_level_label: str | None = None
+    prompt_success: bool | None = None
+    session_id: int | None = None
+    session_label: str = ''
+    session_status: str = ''
+    id: str
+    occurred_at: datetime
+    label: str
+    trial_number: int | None
+    response_score: int | None
+    success: bool | None
+    value: float | None
+    numerator: float
+    denominator: float | None
+    total_trials: int
+    duration_seconds: float | None
+
+
+class ReplayMeasurementSchema(Schema):
+    value: str
+    label: str
+
+
+class AnalyticsReplaySchema(Schema):
+    graph_metrics: list[ReplayMeasurementSchema] = Field(default_factory=list)
+    y_metric: str = 'configured'
+    recorded_measurement: str = ''
+    all_sessions: bool = False
+    measurement_options: list[ReplayMeasurementSchema] = Field(default_factory=list)
+    excluded_measurement_sessions: int = 0
+    sessions: list[ReplaySessionSchema]
+    session_id: int | None
+    session_status: str | None
+    sessions_limited: bool
+    targets: list[ReplayTargetSchema]
+    target_id: int | None
+    sub_item_key: str
+    measurement: str
+    measurement_label: str
+    measurement_unit: str
+    frames: list[ReplayFrameSchema]
+
+
 class TrialDataPointSchema(Schema):
+    hinted_prompt_level_label: str | None = None
+    rating_sum: float = 0
+    rating_count: int = 0
+    prompt_success_count: int = 0
+    prompt_scored_count: int = 0
     response_score: int | None = None
     prompt_level_label: str | None = None
     trial_id: int | None = None

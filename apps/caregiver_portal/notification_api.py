@@ -19,7 +19,7 @@ def _output(row):
     return dict(id=row.pk, event_type=row.event_type, title=row.title, body=row.body,
         read_at=row.read_at, created_at=row.created_at,
         href='/portal' if row.event_type == CaregiverNotification.EventType.APPOINTMENT_REMINDER
-             else '/portal/home-practice')
+             else '/portal/notes' if row.event_type == 'form_signature_requested' else '/portal/home-practice')
 
 
 @router.get('')
