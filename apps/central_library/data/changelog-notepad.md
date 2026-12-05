@@ -34,6 +34,15 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## old-form-pdf-custom-only | 2026-12-05 | Restrict PDF export to saved custom forms
+Version: v2.59.1
+Status: Draft
+
+**Fixed Issues**
+- Old Form Builder PDF preparation lists saved custom forms only. Built-in templates remain available through View form.
+- Unsupported form IDs show a clear validation message instead of being sent to PDF export. Export validation errors retain their HTTP 422 status.
+
+
 ## old-form-builder-caregiver-signatures | 2026-12-05 | Old Form Builder caregiver signatures
 Version: v2.59.0
 Status: Draft

@@ -378,7 +378,8 @@ class FormSignatureTests(TestCase):
         self.old_note()
         with patch('apps.integrations.assigned_notes_client.fetch_created_session_forms', return_value=[
                 {'id': 'custom-456-123', 'name': 'Synthetic', 'url': 'https://tpms.example.test/form'},
-                {'id': None, 'name': 'Legacy', 'url': 'https://tpms.example.test/legacy'}]):
+                {'id': None, 'name': 'Legacy', 'url': 'https://tpms.example.test/legacy'},
+                {'id': '19-123', 'name': 'Built-in', 'url': 'https://tpms.example.test/builtin'}]):
             rows = api.completed_forms(self.request(), self.note.pk)
         self.assertEqual([row['id'] for row in rows], ['custom-456-123'])
 
@@ -423,3 +424,11 @@ class FormSignatureTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['source_created_note_id'], 'custom-456-123')
         export.assert_called_once_with(self.admin, 123, 'custom-456-123')
+
+    def test_builtin_export_is_rejected_locally_without_creating_snapshot(self):
+        self.old_note()
+        from apps.notes.form_signature_schemas import FormPrepareInput
+        with patch('apps.integrations.assigned_notes_client.requests.post') as post:
+            self.denied(422, api.prepare, self.request(), self.note.pk, FormPrepareInput(created_note_id='19-123'))
+            post.assert_not_called()
+        self.assertFalse(self.note.form_snapshots.exists())

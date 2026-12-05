@@ -48,7 +48,7 @@ class OldFormPdfTests(SimpleTestCase):
             self.assertEqual(client.fetch_created_session_notes(self.user, 123), ['https://tpms.example.test/form/456'])
 
     def test_identifier_must_belong_to_session_and_is_never_guessed(self):
-        for identifier in ('456', 'custom-other-123', 'custom-456-123 '):
+        for identifier in ('custom-other-123', 'custom-456-123 '):
             with self.subTest(identifier=identifier), patch.object(client.requests, 'post', return_value=self.listing()) as post:
                 with self.assertRaises(client.AssignedNotesError) as error:
                     client.download_created_session_form(self.user, 123, identifier)
@@ -75,3 +75,20 @@ class OldFormPdfTests(SimpleTestCase):
             with self.assertRaises(client.AssignedNotesError) as error:
                 client.download_created_session_form(self.user, 123, 'custom-456-123')
             self.assertNotIn('private', str(error.exception))
+
+    def test_builtin_and_invalid_ids_are_rejected_before_any_upstream_request(self):
+        for identifier in ('19-123', '456', 'custom-', '', None, 19):
+            with self.subTest(identifier=identifier), patch.object(client.requests, 'post') as post:
+                with self.assertRaises(client.AssignedNotesError) as error:
+                    client.download_created_session_form(self.user, 123, identifier)
+                self.assertEqual(error.exception.status, 422)
+                post.assert_not_called()
+
+    def test_upstream_422_remains_422_and_does_not_expose_json_body(self):
+        with patch.object(client.requests, 'post', side_effect=[self.listing(), self.response(
+                status=422, content_type='application/json', data=b'{"detail":"private"}')]):
+            with self.assertRaises(client.AssignedNotesError) as error:
+                client.download_created_session_form(self.user, 123, 'custom-456-123')
+        self.assertEqual(error.exception.status, 422)
+        self.assertIn('422', str(error.exception))
+        self.assertNotIn('private', str(error.exception))

@@ -86,10 +86,10 @@ def completed_forms(request, note_id: int):
     if note.template_id or note.body or note.docuseal_template_id or not note.old_form_opened_at:
         raise HttpError(409, 'This action requires an Old Form Builder session note')
     session = _old_session(request, note)
-    from apps.integrations.assigned_notes_client import fetch_created_session_forms, AssignedNotesError
+    from apps.integrations.assigned_notes_client import fetch_created_session_forms, is_exportable_custom_form_id, AssignedNotesError
     try:
         forms = fetch_created_session_forms(request.user, session.external_appointment_id)
-        return [row for row in forms if isinstance(row['id'], str) and 0 < len(row['id']) <= 255]
+        return [row for row in forms if is_exportable_custom_form_id(row['id'])]
     except AssignedNotesError as exc:
         raise HttpError(exc.status, str(exc)) from None
 

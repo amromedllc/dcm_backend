@@ -256,10 +256,15 @@ def fetch_created_session_notes(user, session_id: int) -> list[str]:
     return [row['url'] for row in fetch_created_session_forms(user, session_id)]
 
 
+def is_exportable_custom_form_id(value) -> bool:
+    """TPMS exports saved custom forms only; keep the complete opaque ID."""
+    return isinstance(value, str) and value.startswith('custom-') and 7 < len(value) <= 255
+
+
 def download_created_session_form(user, session_id: int, created_note_id: str) -> bytes:
     """Export an exact opaque notes[].id, after checking session membership."""
-    if not isinstance(created_note_id, str) or not created_note_id or len(created_note_id) > 255:
-        raise AssignedNotesError('Select a completed form.', 400)
+    if not is_exportable_custom_form_id(created_note_id):
+        raise AssignedNotesError('PDF export supports saved custom forms only. Use View form for built-in templates.', 422)
     forms = fetch_created_session_forms(user, session_id)
     if not any(row['id'] == created_note_id for row in forms):
         raise AssignedNotesError('The completed form was not found for this session.', 404)
@@ -272,6 +277,8 @@ def download_created_session_form(user, session_id: int, created_note_id: str) -
             json={'token': token, 'session_id': session_id, 'created_note_id': created_note_id},
             timeout=settings.TPMS_API_TIMEOUT_SECONDS, allow_redirects=False, stream=True,
         ) as response:
+            if response.status_code == 422:
+                raise AssignedNotesError('TherapyPMS rejected this PDF export (HTTP 422). Select a saved custom form; built-in templates are not supported.', 422)
             if response.status_code != 200:
                 raise AssignedNotesError(f'Old Form Builder PDF export returned HTTP {response.status_code}. Please retry.')
             if response.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/pdf':
