@@ -1,4 +1,4 @@
-"""Optional DocuSeal snapshot review and signing, independent of native note status."""
+"""Optional external-form snapshot review and signing, independent of native note status."""
 import hashlib
 import json
 
@@ -19,7 +19,7 @@ from apps.caregiver_portal.practice_api import _caregivers
 from shared.audit import log_event
 from .api import _require_notes_read, _assert_note_access
 from .form_download import download_completed_form
-from .form_signature_schemas import FormApprovalInput, FormSignInput
+from .form_signature_schemas import FormApprovalInput, FormSignInput, FormPrepareInput
 from .models import LessonNote, NoteFormSnapshot, NoteSignature
 
 staff_router = Router(auth=jwt_auth)
@@ -57,7 +57,41 @@ def _output(row):
         signed_at=signature.signed_at if signature else None,
         consent_text=CONSENT,
         note_date=row.note.note_date,
-        title=row.note.old_form_name or 'Session form (DocuSeal)')
+        title=('Completed form · ' + row.source_created_note_id) if row.source_created_note_id else 'Session form (DocuSeal)',
+        source_created_note_id=row.source_created_note_id or None, is_current=_is_current(row))
+
+
+def _is_current(row):
+    return row.note.form_snapshots.filter(source_created_note_id=row.source_created_note_id).first().pk == row.pk
+
+
+def _old_session(request, note):
+    from apps.sessions.api import _get_session_or_404
+    from apps.integrations.form_builders import require_form_builder
+    require_form_builder(request, 'old')
+    if not note.session_run_id:
+        raise HttpError(409, 'This form is not linked to a session')
+    session = _get_session_or_404(note.session_run_id, request)
+    client = _client(request, note)
+    if session.external_client_id not in client_identifier_aliases(client.pk):
+        raise HttpError(409, 'The note and session client do not match')
+    if not session.external_appointment_id or session.external_appointment_id <= 0:
+        raise HttpError(409, 'This session has no TherapyPMS appointment reference')
+    return session
+
+
+@staff_router.get('/notes/{note_id}/completed-forms')
+def completed_forms(request, note_id: int):
+    note = _staff_note(request, note_id)
+    if note.template_id or note.body or note.docuseal_template_id or not note.old_form_opened_at:
+        raise HttpError(409, 'This action requires an Old Form Builder session note')
+    session = _old_session(request, note)
+    from apps.integrations.assigned_notes_client import fetch_created_session_forms, AssignedNotesError
+    try:
+        forms = fetch_created_session_forms(request.user, session.external_appointment_id)
+        return [row for row in forms if isinstance(row['id'], str) and 0 < len(row['id']) <= 255]
+    except AssignedNotesError as exc:
+        raise HttpError(exc.status, str(exc)) from None
 
 
 def _snapshot(note, snapshot_id):
@@ -103,32 +137,54 @@ def snapshots(request, note_id: int):
 
 
 @staff_router.post('/notes/{note_id}/form-snapshots')
-def prepare(request, note_id: int):
+def prepare(request, note_id: int, data: FormPrepareInput = FormPrepareInput()):
     require_permission(request, 'notes_edit')
     require_permission(request, 'templates_view')
     note = _staff_note(request, note_id)
-    if note.template_id or note.body or not note.docuseal_submitter_id or not note.docuseal_slug:
-        raise HttpError(409, 'This action requires a New Form Builder session note')
-    from apps.integrations.docuseal import fetch_submitter_completed_at
     from apps.integrations.form_builders import require_form_builder
-    require_form_builder(request, 'new')
-    if not fetch_submitter_completed_at(request.user, note.docuseal_submitter_id):
-        raise HttpError(409, 'Complete the DocuSeal form before preparing a caregiver signature')
-    slug, submitter = note.docuseal_slug, note.docuseal_submitter_id
-    pdf = download_completed_form(slug)
+    created_id = data.created_note_id or ''
+    session_id = None
+    if note.template_id or note.body:
+        raise HttpError(409, 'This action requires an external session form')
+    if created_id:
+        if note.docuseal_template_id or not note.old_form_opened_at:
+            raise HttpError(409, 'This action requires an Old Form Builder session note')
+        session = _old_session(request, note)
+        session_id, appointment_id = session.pk, session.external_appointment_id
+        from apps.integrations.assigned_notes_client import download_created_session_form, AssignedNotesError
+        try:
+            pdf = download_created_session_form(request.user, appointment_id, created_id)
+        except AssignedNotesError as exc:
+            raise HttpError(exc.status, str(exc)) from None
+        slug, submitter = None, None
+    else:
+        if not note.docuseal_submitter_id or not note.docuseal_slug:
+            raise HttpError(409, 'Select a completed Old Form Builder form before preparing its PDF')
+        from apps.integrations.docuseal import fetch_submitter_completed_at
+        require_form_builder(request, 'new')
+        if not fetch_submitter_completed_at(request.user, note.docuseal_submitter_id):
+            raise HttpError(409, 'Complete the DocuSeal form before preparing a caregiver signature')
+        slug, submitter = note.docuseal_slug, note.docuseal_submitter_id
+        pdf = download_completed_form(slug)
     digest = hashlib.sha256(pdf).hexdigest()
     saved_name = None
     row = None
     try:
         with transaction.atomic():
             note = _staff_note(request, note_id, lock=True)
-            if note.docuseal_slug != slug or note.docuseal_submitter_id != submitter:
+            if created_id:
+                current_session = _old_session(request, note)
+                if (note.session_run_id != session_id or current_session.external_appointment_id != appointment_id
+                        or note.docuseal_template_id or note.template_id or note.body):
+                    raise HttpError(409, 'The form changed. Please retry.')
+            elif note.docuseal_slug != slug or note.docuseal_submitter_id != submitter:
                 raise HttpError(409, 'The form changed. Please retry.')
             latest = note.form_snapshots.first()
-            if latest and latest.sha256 == digest:
-                return _output(latest)
+            previous = note.form_snapshots.filter(source_created_note_id=created_id).first()
+            if previous and previous.sha256 == digest:
+                return _output(previous)
             row = NoteFormSnapshot(note=note, version=latest.version + 1 if latest else 1,
-                sha256=digest, size_bytes=len(pdf), source_submitter_id=submitter, created_by=request.user)
+                sha256=digest, size_bytes=len(pdf), source_submitter_id=submitter, source_created_note_id=created_id, created_by=request.user)
             row.file.save('form.pdf', ContentFile(pdf), save=False)
             saved_name = row.file.name
             row.save()
@@ -155,7 +211,7 @@ def approve_snapshot(request, note_id: int, snapshot_id: int, data: FormApproval
     require_permission(request, 'note_approve')
     note = _staff_note(request, note_id, lock=True)
     row = _snapshot(note, snapshot_id)
-    if note.form_snapshots.first().pk != row.pk or data.sha256 != row.sha256:
+    if not _is_current(row) or data.sha256 != row.sha256:
         raise HttpError(409, 'The document version changed. Review the latest PDF.')
     if row.approved_at:
         return _output(row)
@@ -193,16 +249,13 @@ def _portal_snapshot(request, snapshot_id):
 
 @portal_router.get('')
 def portal_list(request):
-    return [_output(row) | {'is_current': row.note.form_snapshots.first().pk == row.pk}
-            for row in _portal_rows(request).order_by('-created_at')]
+    return [_output(row) for row in _portal_rows(request).order_by('-created_at')]
 
 
 @portal_router.get('/{snapshot_id}')
 def portal_detail(request, snapshot_id: int):
     row = _portal_snapshot(request, snapshot_id)
-    result = _output(row)
-    result['is_current'] = row.note.form_snapshots.first().pk == row.pk
-    return result
+    return _output(row)
 
 
 @portal_router.get('/{snapshot_id}/download')
@@ -232,7 +285,7 @@ def portal_sign(request, snapshot_id: int, data: FormSignInput):
         if existing.signer_id == request.user.pk:
             return _output(row)
         raise HttpError(409, 'This form has already been signed by a caregiver')
-    if note.form_snapshots.first().pk != row.pk:
+    if not _is_current(row):
         raise HttpError(409, 'A newer form version exists. Please review the latest version.')
     if not _has_reviewed(request.user.pk, row):
         raise HttpError(409, 'Open and review the saved PDF before signing')

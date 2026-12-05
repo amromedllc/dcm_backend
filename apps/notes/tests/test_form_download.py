@@ -119,3 +119,55 @@ class FormDownloadTests(SimpleTestCase):
                      'https://forms.example.test/file/doc.pdf#fragment']:
             with self.subTest(link=link), self.assertRaises(HttpError):
                 _document_url('https://forms.example.test', link)
+
+
+class ManifestDownloadUnitTests(SimpleTestCase):
+    """Port-free checks; these do not replace the localhost HTTP fixture suite."""
+    @override_settings(DOCUSEAL_BASE_URL='https://forms.example.test')
+    def test_json_manifest_resolves_to_pdf_with_bounded_requests(self):
+        from unittest.mock import Mock
+        manifest = Mock()
+        manifest.status_code = 200
+        manifest.iter_content.return_value = [b'["/file/synthetic/document.pdf"]']
+        manifest.__enter__ = Mock(return_value=manifest)
+        manifest.__exit__ = Mock(return_value=False)
+        document = Mock()
+        document.status_code = 200
+        document.iter_content.return_value = [PDF]
+        document.__enter__ = Mock(return_value=document)
+        document.__exit__ = Mock(return_value=False)
+        with patch('apps.notes.form_download.requests.get', side_effect=[manifest, document]) as get:
+            self.assertEqual(download_completed_form('synthetic'), PDF)
+        self.assertEqual(get.call_args_list[1].args[0], 'https://forms.example.test/file/synthetic/document.pdf')
+        for call in get.call_args_list:
+            self.assertFalse(call.kwargs['allow_redirects'])
+            self.assertTrue(call.kwargs['stream'])
+            self.assertNotIn('headers', call.kwargs)
+
+    @override_settings(DOCUSEAL_BASE_URL='https://forms.example.test')
+    def test_combined_pdf_is_requested_when_provider_returns_multiple_documents(self):
+        responses = [b'["/file/first.pdf", "/file/second.pdf"]', b'["/file/combined.pdf"]', PDF]
+        with patch('apps.notes.form_download._fetch', side_effect=responses) as fetch:
+            self.assertEqual(download_completed_form('synthetic'), PDF)
+        self.assertEqual(fetch.call_args_list[1].args[0], 'https://forms.example.test/submitters/synthetic/download?combined=true')
+        self.assertEqual(fetch.call_args_list[2].args[0], 'https://forms.example.test/file/combined.pdf')
+
+    @override_settings(DOCUSEAL_BASE_URL='https://forms.example.test')
+    def test_unsafe_manifest_is_not_fetched(self):
+        with patch('apps.notes.form_download._fetch', return_value=b'["http://169.254.169.254/never-fetch"]') as fetch:
+            with self.assertRaises(HttpError):
+                download_completed_form('synthetic')
+        self.assertEqual(fetch.call_count, 1)
+
+    def test_empty_oversized_and_invalid_manifest_payloads_fail(self):
+        from apps.notes.form_download import _manifest
+        for data in [b'[]', b'null', b'{"url":"/file/doc.pdf"}', b'<html></html>', b'[12]', b' ' * 65537]:
+            with self.subTest(data_type=type(data).__name__), self.assertRaises(HttpError):
+                _manifest(data)
+
+    def test_origin_guards_remain_in_place(self):
+        from apps.notes.form_download import _document_url
+        for url in ['http://forms.example.test/file/a.pdf', 'https://evil.example.test/a.pdf',
+                    'https://user:password@forms.example.test/file/a.pdf', '//evil.example.test/a.pdf']:
+            with self.subTest(url=url), self.assertRaises(HttpError):
+                _document_url('https://forms.example.test', url)

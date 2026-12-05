@@ -34,6 +34,24 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## old-form-builder-caregiver-signatures | 2026-12-05 | Old Form Builder caregiver signatures
+Version: v2.59.0
+Status: Draft
+
+**New Features**
+- Prepare a saved PDF from a completed Old Form Builder session form, review it and request a caregiver signature without uploading the PDF manually.
+- Select the completed form when a session contains several forms. Each form keeps its own version and signature history, alongside the existing New Form Builder workflow.
+- Existing View form actions remain available. Signatures apply to the reviewed copy stored in Progressly.
+
+
+## docuseal-pdf-download-manifest | 2026-12-05 | Resolve DocuSeal PDF download manifests
+Version: v2.58.6
+Status: Draft
+
+**Fixed Issues**
+- Preparing a caregiver-signature PDF now resolves DocuSeal’s JSON document-link response instead of treating it as invalid PDF content. Multiple-document responses request the provider’s combined-PDF download, subject to its completion checks.
+- Document fetches retain same-origin checks, bounded download sizes and redirect rejection. Preparation failures do not create a snapshot or signature request.
+
 ## session-form-card-deduplication | 2026-12-05 | Avoid duplicate session-form cards
 Version: v2.58.5
 Status: Draft

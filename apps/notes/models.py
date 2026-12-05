@@ -250,7 +250,8 @@ class NoteFormSnapshot(TenantAwareModel):
     file = models.FileField(upload_to=form_snapshot_path, storage=get_document_storage, max_length=500)
     sha256 = models.CharField(max_length=64)
     size_bytes = models.PositiveIntegerField()
-    source_submitter_id = models.BigIntegerField()
+    source_submitter_id = models.BigIntegerField(null=True, blank=True)
+    source_created_note_id = models.CharField(max_length=255, blank=True, default="")
     approved_by_id = models.IntegerField(null=True, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     _org_scoped_fk_fields = ('note',)
@@ -261,7 +262,7 @@ class NoteFormSnapshot(TenantAwareModel):
     def save(self, *args, **kwargs):
         if self.pk:
             from django.core.exceptions import ValidationError
-            immutable = ('note_id', 'version', 'sha256', 'size_bytes', 'source_submitter_id', 'file')
+            immutable = ('note_id', 'version', 'sha256', 'size_bytes', 'source_submitter_id', 'source_created_note_id', 'file')
             before = type(self).objects.filter(pk=self.pk).values(*immutable).first()
             if before and any(before[key] != (self.file.name if key == 'file' else getattr(self, key)) for key in immutable):
                 raise ValidationError('Saved form evidence is immutable; prepare a new version instead')

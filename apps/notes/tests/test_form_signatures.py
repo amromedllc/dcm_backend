@@ -300,3 +300,126 @@ class FormSignatureTests(TestCase):
             'apps.integrations.assigned_notes_client.fetch_assigned_session_notes', return_value=[]) as remote:
             self.assertEqual(get_old_assigned_notes(self.request(self.staff), HttpResponse(), session.pk), [])
         remote.assert_called_once_with(self.staff, 777)
+
+    def old_note(self):
+        from apps.sessions.models import SessionRun
+        OrganizationTpmsAdminId.objects.filter(admin_id=101).update(form_builder_mode='both')
+        session = SessionRun.objects.create(external_client_id=9001, external_appointment_id=123, staff=self.staff)
+        self.note.docuseal_template_id = None
+        self.note.docuseal_submitter_id = None
+        self.note.docuseal_slug = ''
+        self.note.old_form_opened_at = timezone.now()
+        self.note.session_run = session
+        self.note.save()
+        return session
+
+    def prepare_old(self, identifier='custom-456-123', pdf=PDF):
+        from apps.notes.form_signature_schemas import FormPrepareInput
+        with patch('apps.integrations.assigned_notes_client.download_created_session_form', return_value=pdf) as export:
+            result = api.prepare(self.request(), self.note.pk, FormPrepareInput(created_note_id=identifier))
+            export.assert_called_once_with(self.admin, 123, identifier)
+            return result
+
+    def test_old_pdf_review_approval_signature_and_retry(self):
+        self.old_note()
+        row = self.prepare_old()
+        self.assertEqual(row['id'], self.prepare_old()['id'])
+        self.assertEqual(row['source_created_note_id'], 'custom-456-123')
+        snapshot = self.note.form_snapshots.get(pk=row['id'])
+        self.assertIsNone(snapshot.source_submitter_id)
+        self.approve(row)
+        self.review(row)
+        self.assertEqual(self.sign(row)['status'], 'signed')
+        self.assertEqual(self.sign(row)['status'], 'signed')
+
+    def test_multiple_completed_forms_have_independent_current_versions(self):
+        self.old_note()
+        first = self.prepare_old()
+        second = self.prepare_old('custom-789-123')  # Identical bytes must not merge different forms.
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual(first['id'], self.prepare_old()['id'])
+        self.approve(first)
+        self.approve(second)
+        self.review(first)
+        self.sign(first)
+        revised = self.prepare_old(pdf=PDF.replace(b'Synthetic', b'Revised'))
+        self.assertEqual(revised['version'], 3)
+        self.assertFalse(api.portal_detail(self.request(self.caregiver), first['id'])['is_current'])
+        self.assertTrue(api.portal_detail(self.request(self.caregiver), second['id'])['is_current'])
+        self.review(second)
+        self.assertEqual(self.sign(second)['status'], 'signed')
+
+    def test_old_form_policy_assignment_and_session_client_rejections(self):
+        session = self.old_note()
+        from apps.notes.form_signature_schemas import FormPrepareInput
+        data = FormPrepareInput(created_note_id='custom-456-123')
+        self.denied(403, api.prepare, self.request(self.peer), self.note.pk, data)
+        session.external_client_id = 9002
+        session.save()
+        self.denied(409, api.prepare, self.request(), self.note.pk, data)
+        session.external_client_id = 9001
+        session.external_appointment_id = None
+        session.save()
+        self.denied(409, api.prepare, self.request(), self.note.pk, data)
+        OrganizationTpmsAdminId.objects.filter(admin_id=101).update(form_builder_mode='new')
+        self.denied(403, api.completed_forms, self.request(), self.note.pk)
+
+    def test_old_form_id_is_immutable_and_required(self):
+        from django.core.exceptions import ValidationError
+        self.old_note()
+        self.denied(409, api.prepare, self.request(), self.note.pk)
+        row = self.prepare_old()
+        snapshot = self.note.form_snapshots.get(pk=row['id'])
+        snapshot.source_created_note_id = 'custom-different-123'
+        with self.assertRaises(ValidationError):
+            snapshot.save()
+
+    def test_completed_form_ids_exclude_legacy_url_only_results(self):
+        self.old_note()
+        with patch('apps.integrations.assigned_notes_client.fetch_created_session_forms', return_value=[
+                {'id': 'custom-456-123', 'name': 'Synthetic', 'url': 'https://tpms.example.test/form'},
+                {'id': None, 'name': 'Legacy', 'url': 'https://tpms.example.test/legacy'}]):
+            rows = api.completed_forms(self.request(), self.note.pk)
+        self.assertEqual([row['id'] for row in rows], ['custom-456-123'])
+
+    def test_old_form_list_status_covers_all_prepared_forms(self):
+        from apps.notes.api import list_notes
+        self.old_note()
+        first = self.prepare_old()
+        second = self.prepare_old('custom-789-123')
+        self.approve(second)
+        self.review(second)
+        self.sign(second)
+        row = next(row for row in list_notes(self.request(), client_id=self.client.pk) if row['id'] == self.note.pk)
+        self.assertEqual(row['caregiver_form_status'], 'pending_approval')
+        self.assertEqual(row['source'], 'old_form_builder')
+        self.approve(first)
+        self.review(first)
+        self.prepare_old(pdf=PDF.replace(b'Synthetic', b'Revised'))
+        self.denied(409, self.sign, first)
+
+    def test_old_export_rechecks_note_session_after_fetch(self):
+        session = self.old_note()
+        from apps.notes.form_signature_schemas import FormPrepareInput
+        def change_session(*args):
+            session.external_appointment_id = 999
+            session.save()
+            return PDF
+        with patch('apps.integrations.assigned_notes_client.download_created_session_form', side_effect=change_session):
+            self.denied(409, api.prepare, self.request(), self.note.pk, FormPrepareInput(created_note_id='custom-456-123'))
+        self.assertEqual(self.note.form_snapshots.count(), 0)
+
+    @override_settings(JWT_SECRET_KEY='synthetic-form-signature-test-key-123456', JWT_ALGORITHM='HS256',
+                       JWT_ACCESS_TOKEN_EXPIRE_MINUTES=15, AUTH_SESSION_MAX_HOURS=8)
+    def test_old_prepare_body_over_authenticated_route(self):
+        from ninja.testing import TestClient
+        from apps.accounts.auth import create_access_token
+        self.old_note()
+        client = TestClient(api.staff_router)
+        with patch('apps.accounts.auth.is_token_blocked', return_value=False), patch('apps.accounts.session_security.enforce_session_activity'), patch('apps.integrations.assigned_notes_client.download_created_session_form', return_value=PDF) as export:
+            response = client.post(f'/notes/{self.note.pk}/form-snapshots',
+                headers={'Authorization': f'Bearer {create_access_token(self.admin, self.org.pk)}'}, tenant=self.org,
+                json={'created_note_id': 'custom-456-123'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['source_created_note_id'], 'custom-456-123')
+        export.assert_called_once_with(self.admin, 123, 'custom-456-123')
