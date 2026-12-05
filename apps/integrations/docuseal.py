@@ -15,6 +15,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.accounts.models import User
+from ninja.errors import HttpError
 
 logger = logging.getLogger(__name__)
 
@@ -88,39 +89,59 @@ def list_session_note_templates(user: User) -> list[dict]:
     return list_uploaded_session_note_templates(user)
 
 
+def _docuseal_account_user(user: User) -> User:
+    """Resolve the facility connector identity, without changing the caller's role.
+
+    Staff may fill facility templates without having a provisioned DocuSeal
+    account/token of their own. Use an active administrator of the exact same
+    mapped facility; never use an administrator from another practice or tenant.
+    """
+    from django.db.models import Q
+    from apps.tenants.models import OrganizationTpmsAdminId
+    from shared.tenancy import current_org_id
+
+    organization_id = current_org_id()
+    if user.organization_id not in (None, organization_id):
+        raise HttpError(403, 'The form account does not belong to this organization')
+    admins = User.objects.filter(role='admin', is_active=True)
+    if user.external_admin_id is not None:
+        if not OrganizationTpmsAdminId.objects.filter(
+            organization_id=organization_id, admin_id=user.external_admin_id, is_active=True,
+        ).exists():
+            raise HttpError(403, 'The form facility is not available in this organization')
+        admins = admins.filter(external_admin_id=user.external_admin_id).filter(
+            Q(organization_id=organization_id) | Q(organization_id__isnull=True))
+    else:
+        if user.organization_id != organization_id:
+            raise HttpError(403, 'The form account is not linked to this organization')
+        admins = admins.filter(organization_id=organization_id, external_admin_id__isnull=True)
+    if user.role == 'admin' and user.is_active:
+        return user
+    return admins.order_by('id').first() or user
+
+
 def _fetch_docuseal_access_token(user: User) -> str | None:
-    """
-    Per-facility DocuSeal API token — same email-lookup handoff
-    therapypms-api's fetch_docu_seal_api_key() uses. DocuSeal maps the email
-    to a token scoped to that user's Account, which SSO login already keeps
-    in sync with the caller's facility (Account.tpms_admin_id).
-    """
+    account_user = _docuseal_account_user(user)
     try:
         response = requests.get(
             f'{settings.DOCUSEAL_BASE_URL}/public_access_token',
-            params={'email': user.email},
+            params={'email': account_user.email},
             timeout=10,
         )
         response.raise_for_status()
-        return response.json().get('token')
-    except requests.RequestException:
-        logger.exception('Failed to fetch DocuSeal access token for %s', user.email)
+        token = response.json().get('token')
+        return token if isinstance(token, str) and token.strip() else None
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        # Do not log identities, capability URLs, credentials or upstream bodies.
+        logger.warning('docuseal_account_token_unavailable')
         return None
 
 
 def list_uploaded_session_note_templates(user: User) -> list[dict]:
-    """
-    Templates uploaded directly through DCM's upload flow (see
-    build_upload_url), read back from this DocuSeal instance's own API for
-    the caller's facility Account — a different source than
-    list_session_note_templates() above, which reads TPMS's table synced from
-    the separate forms.therapypms.com account. Every template in this
-    account came from DCM's Session-Note-only upload button, so all of them
-    are returned — no folder/tag filtering needed.
-    """
+    """Facility templates using the same administrator-backed connector for staff."""
     token = _fetch_docuseal_access_token(user)
     if not token:
-        return []
+        raise HttpError(503, 'Could not connect to the facility form account. Please retry or ask an administrator to check the DocuSeal connection.')
 
     try:
         response = requests.get(
@@ -130,8 +151,8 @@ def list_uploaded_session_note_templates(user: User) -> list[dict]:
         )
         response.raise_for_status()
     except requests.RequestException:
-        logger.exception('Failed to fetch DocuSeal templates for %s', user.email)
-        return []
+        logger.warning('docuseal_facility_templates_unavailable')
+        raise HttpError(502, 'Could not load New Form Builder templates. Please retry.') from None
 
     return [
         {

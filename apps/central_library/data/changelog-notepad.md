@@ -34,6 +34,15 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## docuseal-facility-template-access | 2026-12-05 | Facility templates available to recording staff
+Version: v2.58.4
+Status: Draft
+
+**Fixed Issues**
+- Staff and supervisors load New Form Builder templates using an active administrator’s DocuSeal connection within their own mapped facility, matching the facility catalog instead of depending on a personal DocuSeal account.
+- Session-note submissions retain the actual recording user’s identity. Other facilities, organizations and inactive administrator accounts are excluded from connector selection.
+- Form-account and template-service failures display retryable errors rather than silently appearing as an empty template list.
+
 ## session-note-builder-source-labels | 2026-12-04 | Clear form-builder labels in session notes
 Version: v2.58.3
 Status: Draft
