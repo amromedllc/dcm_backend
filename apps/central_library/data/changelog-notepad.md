@@ -34,6 +34,23 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## session-note-builder-source-labels | 2026-12-04 | Clear form-builder labels in session notes
+Version: v2.58.3
+Status: Draft
+
+**Improvements**
+- Session-note template dropdowns group New and Old Form Builder templates separately and identify every option with a New or Old label.
+- Blue New and amber Old badges identify the selected form source. When both sources are available, a matching color legend appears beside the selector.
+
+## staff-session-note-dropdown | 2026-12-04 | Staff session-note dropdown access
+Version: v2.58.2
+Status: Draft
+
+**Fixed Issues**
+- Staff can load session-note templates for sessions they are authorized to access without needing template-management access. Filling a new form still requires Create notes permission, and facility builder settings remain enforced.
+- The recording panel shows template loading, unavailable-template and retry messages instead of silently hiding the Session Note dropdown. Disabled builders are not queried.
+- Existing saved forms can be opened without creating another submission. Session-note reads and writes retain client, facility and recording-ownership boundaries.
+
 ## client-assignment-session-start | 2026-12-04 | Start sessions using client assignments
 Version: v2.58.1
 Status: Draft

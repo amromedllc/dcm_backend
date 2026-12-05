@@ -248,3 +248,55 @@ class FormSignatureTests(TestCase):
         self.assertEqual(self.note.note_date, date(2026, 12, 3))
         self.prepare()
         self.denied(409, update_note, self.request(), self.note.pk, NoteUpdateRequest(body={'text': 'Changed'}))
+
+    def test_staff_session_form_options_do_not_require_template_management(self):
+        from apps.accounts.models import RolePermission
+        from apps.sessions.models import SessionRun
+        from apps.integrations.api import get_form_builder_settings, list_docuseal_uploaded_templates
+        RolePermission.objects.create(organization=self.org, role='staff', permissions={
+            'templates_view': False, 'notes_create': True, 'client_sessions': True})
+        session = SessionRun.objects.create(external_client_id=9001, staff=self.staff)
+        with patch('apps.integrations.api.list_uploaded_session_note_templates', return_value=[{'id': 123}]) as remote:
+            self.assertTrue(get_form_builder_settings(self.request(self.staff), session.pk)['new_enabled'])
+            self.assertEqual(list_docuseal_uploaded_templates(self.request(self.staff), session.pk), [{'id': 123}])
+            self.denied(403, list_docuseal_uploaded_templates, self.request(self.staff))
+            self.denied(403, get_form_builder_settings, self.request(self.staff))
+        remote.assert_called_once()
+
+    def test_staff_cannot_load_another_recorders_form_options(self):
+        from apps.sessions.models import SessionRun
+        from apps.integrations.api import get_form_builder_settings, list_docuseal_uploaded_templates
+        session = SessionRun.objects.create(external_client_id=9001, staff=self.peer)
+        with patch('apps.integrations.api.list_uploaded_session_note_templates') as remote:
+            self.denied(404, get_form_builder_settings, self.request(self.staff), session.pk)
+            self.denied(404, list_docuseal_uploaded_templates, self.request(self.staff), session.pk)
+        remote.assert_not_called()
+
+    def test_staff_can_fill_own_session_form_without_template_management(self):
+        from apps.accounts.models import RolePermission
+        from apps.sessions.models import SessionRun
+        from apps.integrations.api import start_session_note, SessionNoteStartRequest
+        RolePermission.objects.create(organization=self.org, role='staff', permissions={
+            'templates_view': False, 'notes_create': True, 'client_sessions': True})
+        session = SessionRun.objects.create(external_client_id=9001, staff=self.staff)
+        with patch('apps.integrations.api.create_session_note_submission', return_value={'id': 789, 'slug': 'synthetic'}) as remote:
+            result = start_session_note(self.request(self.staff), session.pk, SessionNoteStartRequest(template_id=123))
+            self.assertEqual(result['template_id'], 123)
+        remote.assert_called_once()
+        foreign = SessionRun.objects.create(external_client_id=9001, staff=self.peer)
+        with patch('apps.integrations.api.create_session_note_submission') as remote:
+            self.denied(404, start_session_note, self.request(self.staff), foreign.pk, SessionNoteStartRequest(template_id=123))
+        remote.assert_not_called()
+
+    def test_old_builder_session_options_use_note_permissions_and_owned_session(self):
+        from apps.accounts.models import RolePermission
+        from apps.sessions.models import SessionRun
+        from apps.integrations.api import get_old_assigned_notes
+        from django.http import HttpResponse
+        RolePermission.objects.create(organization=self.org, role='staff', permissions={
+            'templates_view': False, 'notes_create': True, 'client_sessions': True})
+        session = SessionRun.objects.create(external_client_id=9001, external_appointment_id=777, staff=self.staff)
+        with patch('apps.integrations.form_builders.form_builder_mode', return_value='old'), patch(
+            'apps.integrations.assigned_notes_client.fetch_assigned_session_notes', return_value=[]) as remote:
+            self.assertEqual(get_old_assigned_notes(self.request(self.staff), HttpResponse(), session.pk), [])
+        remote.assert_called_once_with(self.staff, 777)
