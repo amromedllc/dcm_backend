@@ -34,6 +34,13 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## session-form-card-deduplication | 2026-12-05 | Avoid duplicate session-form cards
+Version: v2.58.5
+Status: Draft
+
+**Fixed Issues**
+- Session recording shows external forms once in their dedicated form section instead of repeating the same record as a native Draft note. Native linked notes remain under Progressly Notes; external forms remain available in the client Notes tab.
+
 ## docuseal-facility-template-access | 2026-12-05 | Facility templates available to recording staff
 Version: v2.58.4
 Status: Draft
