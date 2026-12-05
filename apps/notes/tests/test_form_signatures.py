@@ -432,3 +432,14 @@ class FormSignatureTests(TestCase):
             self.denied(422, api.prepare, self.request(), self.note.pk, FormPrepareInput(created_note_id='19-123'))
             post.assert_not_called()
         self.assertFalse(self.note.form_snapshots.exists())
+
+    def test_old_export_http_errors_pass_through_without_snapshot(self):
+        self.old_note()
+        from apps.integrations.assigned_notes_client import AssignedNotesError
+        from apps.notes.form_signature_schemas import FormPrepareInput
+        for status in (401, 403, 404, 409, 422, 429, 503):
+            with self.subTest(status=status), patch('apps.integrations.assigned_notes_client.download_created_session_form',
+                    side_effect=AssignedNotesError('Synthetic export error', status)):
+                self.denied(status, api.prepare, self.request(), self.note.pk,
+                            FormPrepareInput(created_note_id='custom-456-123'))
+        self.assertFalse(self.note.form_snapshots.exists())
