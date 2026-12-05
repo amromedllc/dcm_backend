@@ -282,8 +282,13 @@ def list_notes(
     for note in qs.select_related('staff', 'template').prefetch_related('signatures', 'form_snapshots__signatures'):
         staff = note.staff
         staff_name = f'{staff.first_name} {staff.last_name}'.strip() if staff else None
-        snapshot = next(iter(note.form_snapshots.all()), None)
-        form_status = ('signed' if snapshot.signatures.all() else 'awaiting_signature' if snapshot.approved_at else 'pending_approval') if snapshot else None
+        # Each completed Old Builder form has its own latest saved version.
+        current_forms = {}
+        for snapshot in note.form_snapshots.all():
+            current_forms.setdefault(snapshot.source_created_note_id, snapshot)
+        statuses = {'signed' if row.signatures.all() else 'awaiting_signature' if row.approved_at else 'pending_approval'
+                    for row in current_forms.values()}
+        form_status = next((status for status in ('pending_approval', 'awaiting_signature', 'signed') if status in statuses), None)
         result.append({
             'caregiver_form_status': form_status,
             'id': note.id,

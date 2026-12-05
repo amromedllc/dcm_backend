@@ -17,3 +17,7 @@ class FormSignInput(FormApprovalInput):
         if value is not True:
             raise ValueError('Explicit consent is required')
         return value
+
+
+class FormPrepareInput(Schema):
+    created_note_id: str | None = Field(default=None, min_length=1, max_length=255)

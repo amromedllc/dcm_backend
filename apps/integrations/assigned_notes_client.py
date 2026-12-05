@@ -115,11 +115,11 @@ def fetch_assigned_session_notes(user, session_id: int = 0):
     return _parse_notes(payload)
 
 
-def fetch_created_session_notes(user, session_id: int) -> list[str]:
-    """Fetch the urls of notes TherapyPMS has actually recorded as created/
-    submitted for this session (sn-created-list) — unlike sn-assigned-list,
-    this reflects what the staff member has actually finished, so it's the
-    real completion signal for Old Form Builder notes.
+def fetch_created_session_forms(user, session_id: int) -> list[dict]:
+    """Fetch completed forms, preserving the opaque notes[].id for PDF export.
+
+    Unlike assigned templates, this list is the completion signal for a session.
+    Legacy URL-only records retain a null ID and remain usable for viewing.
 
     Never retry a request with the same single-use token. Never return or log
     the request token, shared secret, or unfiltered upstream errors to the
@@ -159,7 +159,10 @@ def fetch_created_session_notes(user, session_id: int) -> list[str]:
         payload = response.json()
     except ValueError:
         raise AssignedNotesError('Old Form Builder returned an invalid response.') from None
-    return _parse_created_urls(payload)
+    urls = _parse_created_urls(payload)
+    return [dict(id=row.get("id") if isinstance(row, dict) else None,
+                 name=row.get("name") if isinstance(row, dict) and isinstance(row.get("name"), str) else "Completed form",
+                 url=url) for row, url in zip(payload["notes"], urls)]
 
 
 def _parse_created_urls(payload) -> list[str]:
@@ -246,3 +249,42 @@ def _parse_notes(payload) -> list[dict]:
         # Never forward the upstream envelope or arbitrary extra fields.
         notes.append({'id': note['id'], 'name': note['name'].strip(), 'url': url})
     return notes
+
+
+def fetch_created_session_notes(user, session_id: int) -> list[str]:
+    """Preserve the existing URL-only completion API."""
+    return [row['url'] for row in fetch_created_session_forms(user, session_id)]
+
+
+def download_created_session_form(user, session_id: int, created_note_id: str) -> bytes:
+    """Export an exact opaque notes[].id, after checking session membership."""
+    if not isinstance(created_note_id, str) or not created_note_id or len(created_note_id) > 255:
+        raise AssignedNotesError('Select a completed form.', 400)
+    forms = fetch_created_session_forms(user, session_id)
+    if not any(row['id'] == created_note_id for row in forms):
+        raise AssignedNotesError('The completed form was not found for this session.', 404)
+    token = _sign_token(_resolve_employee_id(user), getattr(settings, 'TPMS_PROGRESSLY_SHARED_SECRET', ''))
+    from apps.notes.form_download import MAX_PDF_BYTES, _is_pdf
+    try:
+        with requests.post(
+            settings.TPMS_API_BASE_URL.rstrip('/') + '/api/v1/ios/progressly/sn-pdf',
+            headers={'Accept': 'application/pdf'},
+            json={'token': token, 'session_id': session_id, 'created_note_id': created_note_id},
+            timeout=settings.TPMS_API_TIMEOUT_SECONDS, allow_redirects=False, stream=True,
+        ) as response:
+            if response.status_code != 200:
+                raise AssignedNotesError(f'Old Form Builder PDF export returned HTTP {response.status_code}. Please retry.')
+            if response.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/pdf':
+                raise AssignedNotesError('Old Form Builder did not return a PDF. Please check that the form is complete.')
+            chunks, size = [], 0
+            for chunk in response.iter_content(65536):
+                size += len(chunk)
+                if size > MAX_PDF_BYTES:
+                    raise AssignedNotesError('The completed PDF exceeds the supported size.')
+                chunks.append(chunk)
+            pdf = b''.join(chunks)
+            if not _is_pdf(pdf):
+                raise AssignedNotesError('Old Form Builder returned an invalid PDF.')
+            return pdf
+    except requests.RequestException:
+        raise AssignedNotesError('Old Form Builder PDF export is temporarily unavailable. Please retry.') from None
