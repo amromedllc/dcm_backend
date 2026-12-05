@@ -1,4 +1,5 @@
 """Port-free transport regressions using synthetic responses, never live TPMS."""
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import jwt
@@ -92,3 +93,38 @@ class OldFormPdfTests(SimpleTestCase):
         self.assertEqual(error.exception.status, 422)
         self.assertIn('422', str(error.exception))
         self.assertNotIn('private', str(error.exception))
+
+    def test_document_checksum_matches_returned_bytes(self):
+        for supplied in (hashlib.sha256(PDF).hexdigest(), hashlib.sha256(PDF).hexdigest().upper()):
+            response = self.response()
+            response.headers['X-Document-SHA256'] = supplied
+            with self.subTest(supplied=supplied), patch.object(client.requests, 'post', side_effect=[self.listing(), response]):
+                self.assertEqual(client.download_created_session_form(self.user, 123, 'custom-456-123'), PDF)
+
+    def test_mismatched_or_malformed_document_checksum_is_rejected(self):
+        for supplied in ('0' * 64, 'not-a-digest', '', 'z' * 64):
+            response = self.response()
+            response.headers['X-Document-SHA256'] = supplied
+            with self.subTest(supplied=supplied), patch.object(client.requests, 'post', side_effect=[self.listing(), response]):
+                with self.assertRaises(client.AssignedNotesError) as error:
+                    client.download_created_session_form(self.user, 123, 'custom-456-123')
+                self.assertEqual(error.exception.status, 502)
+                self.assertIn('checksum', str(error.exception))
+
+    def test_json_export_errors_preserve_upstream_http_status(self):
+        for status in (400, 401, 403, 404, 409, 422, 429, 500, 503):
+            response = self.response(payload={'detail': 'private'}, content_type='application/json', status=status)
+            with self.subTest(status=status), patch.object(client.requests, 'post', side_effect=[self.listing(), response]):
+                with self.assertRaises(client.AssignedNotesError) as error:
+                    client.download_created_session_form(self.user, 123, 'custom-456-123')
+                self.assertEqual(error.exception.status, status)
+                self.assertNotIn('private', str(error.exception))
+
+    def test_completed_list_errors_also_preserve_http_status(self):
+        for status in (401, 403, 422, 429, 503):
+            response = self.response(payload={'detail': 'private'}, content_type='application/json', status=status)
+            with self.subTest(status=status), patch.object(client.requests, 'post', return_value=response):
+                with self.assertRaises(client.AssignedNotesError) as error:
+                    client.fetch_created_session_forms(self.user, 123)
+                self.assertEqual(error.exception.status, status)
+                self.assertNotIn('private', str(error.exception))

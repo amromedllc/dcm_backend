@@ -3,6 +3,8 @@
 The custom-page request uses the agreed old_form_builder source and diagnostic
 flag. Only validated note IDs, names, and opening URLs are exposed to the UI.
 """
+import hashlib
+import hmac
 import logging
 
 from datetime import datetime, timezone
@@ -154,7 +156,10 @@ def fetch_created_session_forms(user, session_id: int) -> list[dict]:
         reason = _known_error_reason(error_payload)
         logger.warning('old_form_builder created_list_upstream_request_failed status=%d reason=%s',
                        response.status_code, reason or 'unrecognized')
-        raise AssignedNotesError(_upstream_error_message(response.status_code, reason))
+        raise AssignedNotesError(
+            _upstream_error_message(response.status_code, reason),
+            response.status_code if 400 <= response.status_code <= 599 else 502,
+        )
     try:
         payload = response.json()
     except ValueError:
@@ -280,7 +285,10 @@ def download_created_session_form(user, session_id: int, created_note_id: str) -
             if response.status_code == 422:
                 raise AssignedNotesError('TherapyPMS rejected this PDF export (HTTP 422). Select a saved custom form; built-in templates are not supported.', 422)
             if response.status_code != 200:
-                raise AssignedNotesError(f'Old Form Builder PDF export returned HTTP {response.status_code}. Please retry.')
+                raise AssignedNotesError(
+                    f'Old Form Builder PDF export returned HTTP {response.status_code}. Please retry.',
+                    response.status_code if 400 <= response.status_code <= 599 else 502,
+                )
             if response.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/pdf':
                 raise AssignedNotesError('Old Form Builder did not return a PDF. Please check that the form is complete.')
             chunks, size = [], 0
@@ -292,6 +300,14 @@ def download_created_session_form(user, session_id: int, created_note_id: str) -
             pdf = b''.join(chunks)
             if not _is_pdf(pdf):
                 raise AssignedNotesError('Old Form Builder returned an invalid PDF.')
+            supplied_digest = response.headers.get('X-Document-SHA256')
+            if supplied_digest is not None:
+                digest = hashlib.sha256(pdf).hexdigest()
+                if (not isinstance(supplied_digest, str) or len(supplied_digest) != 64
+                        or any(char not in '0123456789abcdefABCDEF' for char in supplied_digest)
+                        or not hmac.compare_digest(supplied_digest.lower(), digest)):
+                    raise AssignedNotesError('The exported PDF failed its document checksum check. Please retry.')
+            # Snapshot preparation persists this same verified SHA-256 with the PDF.
             return pdf
     except requests.RequestException:
         raise AssignedNotesError('Old Form Builder PDF export is temporarily unavailable. Please retry.') from None

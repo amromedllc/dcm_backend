@@ -34,6 +34,15 @@ increment MAJOR. All notes shipped together share a version.
 Imports fill missing versions and replace matching legacy date and initial v1 sequence versions, while
 preserving manually assigned semantic versions, content, publication and IDs.
 
+## old-form-pdf-checksum-errors | 2026-12-05 | Verify Old Form Builder export checksums
+Version: v2.59.2
+Status: Draft
+
+**Fixed Issues**
+- Old Form Builder PDF export preserves validation, authorization and temporary-service error statuses instead of reporting every failure as a gateway error.
+- Exported PDFs are checked against the document checksum supplied by TherapyPMS before preparing a saved copy for caregiver signing.
+
+
 ## old-form-pdf-custom-only | 2026-12-05 | Restrict PDF export to saved custom forms
 Version: v2.59.1
 Status: Draft
